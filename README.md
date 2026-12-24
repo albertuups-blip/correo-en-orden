@@ -46,11 +46,11 @@ Una cuenta de un centro de estudios o empresa puede necesitar el permiso de su a
 
 ## 4. Usarla e instalarla
 
-1. Abre tu dirección de GitHub Pages y pega uno o los dos ID de cliente.
+1. Pon tus ID de cliente en `config.js` y así no tendrás que pegarlos en cada dispositivo. Si lo dejas vacío, la app te los pide al abrirla.
 2. Pulsa **Añadir Gmail** o **Añadir Outlook**. Para las demás cuentas, los tienes en el icono de persona. Google avisará de que la app no está verificada: es normal, porque es tuya.
 3. Para instalarla:
    - **Android y PC:** icono de persona → **Instalar la app**, o **Instalar aplicación** en el menú del navegador.
-   - **iPhone:** en Safari, **Compartir → Añadir a pantalla de inicio**. Pega los ID dentro de la app ya instalada, porque no comparte datos con Safari.
+   - **iPhone:** en Safari, **Compartir → Añadir a pantalla de inicio**. Conecta las cuentas dentro de la app ya instalada, porque no comparte datos con Safari.
 
 ## Límites
 

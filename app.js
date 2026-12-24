@@ -15,7 +15,7 @@ const TODO = { k: 'todo', t: 'Todos', d: 'Todas tus cuentas juntas, lo más reci
 // ---------- Datos guardados en este dispositivo (nunca correos) ----------
 const lee = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const pon = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { toast('Este navegador no deja guardar los ajustes.') } };
-let cid = lee('cid', ''), mid = lee('mid', ''), cuentas = lee('cuentas', []), rej = lee('rechazados', []), sabe = lee('aprendido', {});
+let cid = lee('cid', '') || ID_GOOGLE, mid = lee('mid', '') || ID_MICROSOFT, cuentas = lee('cuentas', []), rej = lee('rechazados', []), sabe = lee('aprendido', {});
 // Una cuenta de Outlook se guarda como «ms:correo»; una de Gmail, solo con el correo.
 const esMs = c => c.startsWith('ms:'), correo = c => c.replace(/^ms:/, '');
 // Las llaves se borran al cerrar la app. La de Google dura una hora; la de Microsoft se renueva sola hasta 24 horas.
