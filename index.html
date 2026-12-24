@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Correo en orden</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Ordena todas tus cuentas de Gmail y Outlook en un solo sitio.">
+<meta name="referrer" content="no-referrer-when-downgrade">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https:; img-src 'self' data: https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121316" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono-192.png"><link rel="apple-touch-icon" href="icono-192.png">
+<link rel="stylesheet" href="estilo.css">
+</head><body><main>
+<header><h1 id="titulo">Correo</h1><button id="cual" class="suave" hidden></button>
+  <button id="reload" class="ico" aria-label="Actualizar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v4.5h-4.5"/></svg></button>
+  <button id="perfil" class="ico" aria-label="Cuentas y ajustes" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></button></header>
+<form id="setup" hidden>
+  <p>Pega tus ID de cliente. Solo se hace una vez en cada dispositivo; los pasos están en el <a href="README.md" target="_blank" rel="noopener">README</a>. Puedes poner solo uno.</p>
+  <label for="cid">ID de cliente de Google, para Gmail</label>
+  <input id="cid" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com">
+  <p>Origen autorizado que pide Google: <code id="origen"></code></p>
+  <label for="mid">ID de cliente de Microsoft, para Outlook y Hotmail</label>
+  <input id="mid" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+  <p>URI de redirección que pide Microsoft: <code id="vuelta"></code></p>
+  <button class="lleno">Guardar</button> <span id="cerr" role="alert"></span>
+</form>
+<div id="cuentas"></div>
+<p id="st" role="status"></p>
+<div id="seg" role="group" aria-label="Qué limpiar" hidden></div>
+<div id="head" hidden><p id="desc"></p><button id="empty" class="lleno" hidden></button></div>
+<ul id="list"></ul>
+<section id="rej" hidden><h2>Rechazadas</h2><ul id="rejl"></ul></section>
+</main>
+<nav id="nav" aria-label="Grupos" hidden></nav>
+<dialog id="hoja" aria-label="Cuentas y ajustes"><div class="dentro">
+  <h2>Cuentas</h2><div id="hcuentas"></div><div id="hmas"></div>
+  <button id="instalar" class="lleno" hidden>Instalar la app</button>
+  <details><summary>Ajustes</summary><div id="quitar"></div></details>
+</div></dialog>
+<dialog id="lector" aria-labelledby="la">
+  <div class="barra"><button id="lcerrar" class="ico" aria-label="Volver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span></span>
+    <select id="lmover" aria-label="Cambiar de grupo"></select><button id="lborrar" class="ico" aria-label="Borrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/></svg></button></div>
+  <div class="cab"><h2 id="la"></h2><p id="lde"></p><p id="lpara"></p><p id="lf"></p><p id="ladj"></p>
+  <div class="links"><button id="lant" class="suave">Anterior</button><button id="lsig" class="suave">Siguiente</button><button id="limg" class="suave">Mostrar imágenes</button><a id="lgmail" class="btn suave" target="_blank" rel="noopener">Abrir en Gmail</a></div></div>
+  <iframe id="lcuerpo" title="Contenido del correo" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
+</dialog>
+<div id="toast" role="status" hidden><span id="tt"></span><button id="undo">Deshacer</button></div>
+<script src="reglas.js"></script>
+<script src="app.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
+</body></html>
