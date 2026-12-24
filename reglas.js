@@ -1,5 +1,6 @@
 // Reglas que deciden a qué grupo va cada correo. Puedes editarlas a tu gusto.
-// correo = { de, nombre, asunto, texto, fecha, baja }  ("baja" = trae cabecera List-Unsubscribe)
+// correo = { de, nombre, asunto, texto, fecha, baja, promo }
+// baja = trae cabecera List-Unsubscribe; promo = Gmail lo ha puesto en Promociones
 (function (global) {
   'use strict';
 
@@ -14,8 +15,15 @@
   const DESEADOS = /(lista de deseados|wishlist)/i;
   const HUECO = /(alibaba|aliexpress|temu\.|compra (un|1) a[nñ]o|\b(por )?0 ?€|[uú]ltimas unidades|stock se agota)/i;
 
+  // Remitentes de publicidad que no traen la marca de boletín
+  const PUBLI = /(^recommendations?@|^marketing@|^promo(ciones|s)?@|^remind@|^newsletters?@|@discover\.|@sales\.|@news(letters?)?\.|@offers?\.|@ofertas\.|@marketing\.|@promo(s|ciones)?\.|@(notice|email)\.alibaba\.)/i;
+  const esPubli = c => !!(c.baja || c.promo || PUBLI.test(c.de || ''));
+  // Avisos de una cuenta tuya: nunca son una suscripción que rechazar
+  const CUENTA = /(@accounts?\.|contrase[nñ]a|password|verifica)/i;
+  const esBoletin = (c, grupo) => (grupo === 'ofe' || grupo === 'bor') && esPubli(c) && !CODIGO.test((c.asunto || '') + ' ' + (c.texto || '')) && !CUENTA.test((c.de || '') + ' ' + (c.asunto || ''));
+
   function clasificar(c, ahora = Date.now()) {
-    const asunto = c.asunto || '', todo = asunto + ' ' + (c.texto || ''), de = c.de || '';
+    const asunto = c.asunto || '', todo = asunto + ' ' + (c.texto || ''), de = c.de || '', publi = esPubli(c);
     const viejo = ahora - new Date(c.fecha).getTime() > 864e5;
     if (/cesur/i.test(de) || CURSO.test(todo)) return 'cur';
     if (TRABAJO_REMITENTE.test(de) || TRABAJO.test(asunto)) return 'tra';
@@ -23,13 +31,13 @@
     if (/nuevo mensaje del vendedor/i.test(asunto)) return 'imp';
     if (RUIDO.test(todo)) return 'bor';
     if (DESEADOS.test(todo)) return 'ofe';
-    if (HUECO.test(de + ' ' + todo) && c.baja) return 'bor';
+    if (HUECO.test(de + ' ' + todo) && publi) return 'bor';
     // En publicidad solo cuenta el asunto; en el resto, también el texto.
-    if (IMPORTANTE.test(c.baja ? asunto : todo)) return 'imp';
+    if (IMPORTANTE.test(publi ? asunto : todo)) return 'imp';
     if (OFERTA.test(todo) && CIFRA.test(todo)) return 'ofe';
-    return c.baja ? 'bor' : 'imp';
+    return publi ? 'bor' : 'imp';
   }
 
-  global.clasificar = clasificar;
-  if (typeof module !== 'undefined') module.exports = { clasificar };
+  global.clasificar = clasificar; global.esBoletin = esBoletin;
+  if (typeof module !== 'undefined') module.exports = { clasificar, esBoletin };
 })(typeof window !== 'undefined' ? window : globalThis);

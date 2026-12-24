@@ -86,7 +86,7 @@ async function leeCuenta(c) {
     const H = n => (u.payload?.headers || []).find(y => y.name.toLowerCase() === n)?.value || '';
     const f = H('from'), dir = (f.match(/<([^>]+)>/)?.[1] || f).trim();
     out.push({ id: x.id, cuenta: c, de: dir, nombre: f.replace(/<[^>]+>/, '').replace(/"/g, '').trim() || dir, para: destino(c, H), asunto: H('subject'), texto: plano(u.snippet), fecha: +u.internalDate,
-      baja: H('list-unsubscribe'), unClic: /one-click/i.test(H('list-unsubscribe-post')), labels: new Set(h.messages.flatMap(y => y.labelIds || [])) });
+      baja: H('list-unsubscribe'), unClic: /one-click/i.test(H('list-unsubscribe-post')), promo: (u.labelIds || []).includes('CATEGORY_PROMOTIONS'), labels: new Set(h.messages.flatMap(y => y.labelIds || [])) });
   });
   return { out, mal, mas: !!tok };
 }
@@ -102,7 +102,7 @@ async function load() {
   // Clasifica lo que aún no tiene grupo
   mal += await each(T.filter(t => !group(t)), async t => {
     const g = MAIN.find(c => c.k === (sabe[norm(t.de)] || clasificar(t))), l = [ids[t.cuenta][g.n]];
-    if (t.baja && (g.k === 'ofe' || g.k === 'bor')) l.push(ids[t.cuenta][SUB.n]);
+    if (esBoletin(t, g.k)) l.push(ids[t.cuenta][SUB.n]);
     await etiqueta(t, l); l.forEach(x => t.labels.add(x));
   });
   // Descarta los boletines de remitentes rechazados
@@ -246,6 +246,12 @@ async function trash(a, msg) {
 $('empty').onclick = () => { const r = vis().filter(t => has(t, C[4])); trash(r, r.length === 1 ? '1 correo en la papelera' : r.length + ' correos en la papelera') };
 function senders() { const m = new Map(); vis().filter(descartable).forEach(t => { const k = norm(t.de); if (rej.some(r => norm(r.de) === k)) return; m.has(k) ? m.get(k).push(t) : m.set(k, [t]) }); return [...m].sort((a, b) => b[1].length - a[1].length) }
 const enlace = t => (t.baja.match(/<(https:\/\/[^>]+)>/i) || [])[1] || '';
+// Si el correo no trae la marca de boletín, busca el enlace de baja dentro del texto.
+async function enlaceDentro(t) {
+  const html = esMs(t.cuenta) ? (await graph(t.cuenta, 'messages/' + encodeURIComponent(t.id) + '?$select=body')).body?.content : partes((await api(t.cuenta, 'threads/' + t.id + '?format=full')).messages.at(-1).payload).html;
+  const A = [...new DOMParser().parseFromString(html || '', 'text/html').querySelectorAll('a[href^="https://" i]')], un = /unsubscribe|opt.?out|dar(se|me|te) de baja|(cancelar|anular) (la |tu )?suscripci|desuscrib/i;
+  return (A.find(a => un.test(a.textContent.replace(/\s+/g, ' '))) || A.find(a => /unsub|opt-?out/i.test(a.getAttribute('href'))))?.getAttribute('href') || '';
+}
 function drawSubs() {
   const S = senders();
   $('list').replaceChildren(...(S.length ? S.map(([k, a]) => {
@@ -262,6 +268,7 @@ async function reject(a) {
   // Una misma lista puede llegar a varias cuentas: se pide la baja en cada una.
   const t = a[0], porCuenta = [...new Map(a.map(x => [x.cuenta, x])).values()];
   let pedidas = 0, visitadas = 0;
+  for (const x of porCuenta) if (!enlace(x)) try { const u = await enlaceDentro(x); if (u) x.baja = '<' + u + '>' } catch (e) { console.warn(e) }
   rej.push({ de: t.de, nombre: t.nombre, web: t.unClic ? '' : enlace(t) }); pon('rechazados', rej);
   for (const x of porCuenta) {
     const u = enlace(x); if (!u) continue; const comun = { mode: 'no-cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) };
