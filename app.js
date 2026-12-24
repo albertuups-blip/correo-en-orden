@@ -1,0 +1,286 @@
+'use strict';
+const $ = i => document.getElementById(i);
+const API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
+const PERMISO = 'https://www.googleapis.com/auth/gmail.modify';
+const C = [
+  { k: 'imp', n: '3 Importante', t: 'Importante', d: 'Seguridad, pagos, compras, reservas y citas.' },
+  { k: 'cur', n: '1 Curso', t: 'Curso', d: 'Todo lo de clase.' },
+  { k: 'tra', n: '2 Trabajo', t: 'Trabajo', d: 'Empresas, ofertas de empleo, contratos y nóminas.' },
+  { k: 'ofe', n: '4 Ofertas reales', t: 'Ofertas', d: 'Descuentos con cifra concreta o de tu lista de deseados.' },
+  { k: 'bor', n: '5 Se puede borrar', t: 'Borrable', d: 'Un toque y va todo a la papelera, donde se guarda un tiempo por si te arrepientes.' },
+  { k: 'sub', n: '6 Suscripciones', t: 'Suscripciones', d: 'Un toque: se pide la baja, sus boletines van a la papelera y los siguientes se descartan cada vez que abras la app. Los recibos y avisos de cuenta no se tocan.' }];
+const SUB = C[5], MAIN = C.slice(0, 5);
+const TODO = { k: 'todo', t: 'Todos', d: 'Todas tus cuentas juntas, lo más reciente primero.' }, TABS = [TODO, ...C];
+
+// ---------- Datos guardados en este dispositivo (nunca correos) ----------
+const lee = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
+const pon = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch { toast('Este navegador no deja guardar los ajustes.') } };
+let cid = lee('cid', ''), mid = lee('mid', ''), cuentas = lee('cuentas', []), rej = lee('rechazados', []), sabe = lee('aprendido', {});
+// Una cuenta de Outlook se guarda como «ms:correo»; una de Gmail, solo con el correo.
+const esMs = c => c.startsWith('ms:'), correo = c => c.replace(/^ms:/, '');
+// Las llaves se borran al cerrar la app. La de Google dura una hora; la de Microsoft se renueva sola hasta 24 horas.
+let llaves = {}; try { llaves = JSON.parse(sessionStorage.getItem('llaves')) || {} } catch {}
+const guardaLlaves = () => { try { sessionStorage.setItem('llaves', JSON.stringify(llaves)) } catch {} };
+const viva = c => llaves[c] && (esMs(c) ? llaves[c].hasta : llaves[c].fin) > Date.now() + 6e4;
+const caducada = c => Error('La sesión de ' + correo(c) + ' ha caducado. Vuelve a conectarla.');
+
+let cat = 'todo', acc = '', T = [], ids = {}, undoFn, tm;
+const st = t => $('st').textContent = t;
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e };
+const each = async (a, f, n = 4) => { let i = 0, bad = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < a.length) { const x = a[i++]; try { await f(x) } catch (e) { bad++; console.warn(e) } } })); return bad };
+const norm = a => { const [l, d = ''] = String(a).toLowerCase().split('@'); return l.replace(/\./g, '') + '@' + d };
+const plano = h => new DOMParser().parseFromString(h || '', 'text/html').documentElement.textContent;
+const has = (t, c) => c === TODO || t.labels.has(ids[t.cuenta]?.[c.n]);
+const group = t => MAIN.find(c => has(t, c));
+const when = d => { const f = new Date(d); return isNaN(f) ? '' : f.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) };
+
+function toast(t, f) { clearTimeout(tm); $('tt').textContent = t; undoFn = f; $('undo').hidden = !f; $('toast').hidden = false; tm = setTimeout(() => $('toast').hidden = true, 10000) }
+$('undo').onclick = async () => { const f = undoFn; $('toast').hidden = true; if (f) try { await f() } catch (e) { toast(e.message) } };
+
+// ---------- Leer Outlook ----------
+async function leeMs(c) {
+  ids[c] = Object.fromEntries(C.map(g => [g.n, g.n])); // en Outlook los grupos son categorías
+  const out = [], desde = new Date(Date.now() - 30 * 864e5).toISOString();
+  let u = 'mailFolders/inbox/messages?' + new URLSearchParams({ $filter: 'receivedDateTime ge ' + desde, $orderby: 'receivedDateTime desc', $top: '50', $select: 'id,subject,from,toRecipients,ccRecipients,bodyPreview,receivedDateTime,isRead,categories,webLink,internetMessageHeaders' });
+  while (u && out.length < 300) {
+    const h = await graph(c, u);
+    for (const m of h.value || []) {
+      const f = m.from?.emailAddress || {}, H = n => (m.internetMessageHeaders || []).find(y => y.name.toLowerCase() === n)?.value || (n === 'to' ? lista(m.toRecipients) : n === 'cc' ? lista(m.ccRecipients) : '');
+      out.push({ id: m.id, cuenta: c, web: m.webLink, de: f.address || '', nombre: f.name || f.address || '', para: destino(c, H), asunto: m.subject || '', texto: m.bodyPreview || '', fecha: Date.parse(m.receivedDateTime),
+        baja: H('list-unsubscribe'), unClic: /one-click/i.test(H('list-unsubscribe-post')), labels: new Set([...(m.categories || []), ...(m.isRead ? [] : ['UNREAD'])]) });
+    }
+    u = h['@odata.nextLink'];
+  }
+  return { out, mal: 0 };
+}
+const lista = x => (x || []).map(y => y.emailAddress?.address).filter(Boolean).join(', ');
+
+// ---------- Acciones comunes ----------
+function etiqueta(t, mas, menos = []) {
+  if (!esMs(t.cuenta)) return api(t.cuenta, 'threads/' + t.id + '/modify', { addLabelIds: mas, removeLabelIds: menos });
+  const s = new Set([...t.labels, ...mas]); menos.forEach(x => s.delete(x));
+  const isRead = !s.delete('UNREAD'); return graph(t.cuenta, 'messages/' + encodeURIComponent(t.id), 'PATCH', { categories: [...s], isRead });
+}
+const tira = t => esMs(t.cuenta) ? graph(t.cuenta, 'messages/' + encodeURIComponent(t.id) + '/move', 'POST', { destinationId: 'deleteditems' }) : api(t.cuenta, 'threads/' + t.id + '/trash', {});
+const recupera = t => esMs(t.cuenta) ? graph(t.cuenta, 'messages/' + encodeURIComponent(t.id) + '/move', 'POST', { destinationId: 'inbox' }) : api(t.cuenta, 'threads/' + t.id + '/untrash', {});
+
+// Dirección a la que se envió: la cuenta, su alias (nombre+algo@) o la cuenta que lo reenvió.
+function destino(clave, H) {
+  const cuenta = correo(clave);
+  const dirs = x => x.match(/[^\s<>,;"']+@[^\s<>,;"']+/g) || [], sinAlias = a => norm(a.replace(/\+[^@]*(?=@)/, ''));
+  const origen = dirs(H('x-forwarded-for'))[0];
+  if (origen && norm(origen) !== norm(cuenta)) return origen + ' (reenviado a ' + cuenta + ')';
+  return dirs(H('to') + ',' + H('cc')).find(a => sinAlias(a) === norm(cuenta)) || cuenta;
+}
+
+async function leeCuenta(c) {
+  if (esMs(c)) return leeMs(c);
+  const L = await api(c, 'labels'), m = {}; (L.labels || []).forEach(l => m[l.name] = l.id);
+  for (const g of C) if (!m[g.n]) m[g.n] = (await api(c, 'labels', { name: g.n })).id;
+  ids[c] = m;
+  let lista = [], tok = '';
+  do { const r = await api(c, 'threads?maxResults=100&q=' + encodeURIComponent('in:inbox newer_than:30d') + (tok ? '&pageToken=' + tok : '')); lista.push(...(r.threads || [])); tok = r.nextPageToken || '' } while (tok && lista.length < 300);
+  const out = [], q = ['From', 'To', 'Cc', 'X-Forwarded-For', 'Subject', 'List-Unsubscribe', 'List-Unsubscribe-Post'].map(h => 'metadataHeaders=' + h).join('&');
+  const mal = await each(lista, async x => {
+    const h = await api(c, 'threads/' + x.id + '?format=metadata&' + q), ms = h.messages.filter(y => !(y.labelIds || []).includes('SENT')), u = ms.at(-1) || h.messages.at(-1);
+    const H = n => (u.payload?.headers || []).find(y => y.name.toLowerCase() === n)?.value || '';
+    const f = H('from'), dir = (f.match(/<([^>]+)>/)?.[1] || f).trim();
+    out.push({ id: x.id, cuenta: c, de: dir, nombre: f.replace(/<[^>]+>/, '').replace(/"/g, '').trim() || dir, para: destino(c, H), asunto: H('subject'), texto: plano(u.snippet), fecha: +u.internalDate,
+      baja: H('list-unsubscribe'), unClic: /one-click/i.test(H('list-unsubscribe-post')), labels: new Set(h.messages.flatMap(y => y.labelIds || [])) });
+  });
+  return { out, mal, mas: !!tok };
+}
+
+async function load() {
+  drawCuentas();
+  const activas = cuentas.filter(viva);
+  if (!activas.length) { T = []; st(cuentas.length ? 'Toca una cuenta para conectarla.' : cid || mid ? 'Añade tu primera cuenta.' : ''); $('list').replaceChildren(); $('head').hidden = $('rej').hidden = $('nav').hidden = $('seg').hidden = true; $('titulo').textContent = 'Correo'; return }
+  $('head').hidden = $('nav').hidden = false; $('reload').disabled = true; $('reload').classList.add('gira'); st('Leyendo ' + (activas.length === 1 ? 'tu correo' : activas.length + ' cuentas') + '…');
+  const fallos = [], todo = []; let mal = 0;
+  for (const c of activas) try { const r = await leeCuenta(c); todo.push(...r.out); mal += r.mal } catch (e) { fallos.push(e.message) }
+  T = todo.sort((a, b) => b.fecha - a.fecha);
+  // Clasifica lo que aún no tiene grupo
+  mal += await each(T.filter(t => !group(t)), async t => {
+    const g = MAIN.find(c => c.k === (sabe[norm(t.de)] || clasificar(t))), l = [ids[t.cuenta][g.n]];
+    if (t.baja && (g.k === 'ofe' || g.k === 'bor')) l.push(ids[t.cuenta][SUB.n]);
+    await etiqueta(t, l); l.forEach(x => t.labels.add(x));
+  });
+  // Descarta los boletines de remitentes rechazados
+  const fuera = T.filter(t => descartable(t) && rej.some(r => norm(r.de) === norm(t.de)));
+  const idos = new Set(); mal += await each(fuera, async t => { await tira(t); idos.add(t) });
+  T = T.filter(t => !idos.has(t));
+  st((fallos.length ? fallos.join(' ') + ' ' : '') + (T.length ? '' : 'No hay correos en los últimos 30 días.') + (idos.size ? idos.size + ' rechazados a la papelera. ' : '') + (mal ? mal + ' no se han podido procesar.' : ''));
+  $('reload').disabled = false; $('reload').classList.remove('gira'); drawCuentas(); draw();
+}
+const descartable = t => has(t, SUB) && !MAIN.slice(0, 3).some(c => has(t, c));
+
+// ---------- Pantalla ----------
+const vis = () => T.filter(t => !acc || t.cuenta === acc);
+let ajustes = false;
+const abreAjustes = () => { ajustes = true; $('cid').value = cid; $('mid').value = mid; drawCuentas(); $('setup').scrollIntoView() };
+const PUNTOS = ['#3a6ff7', '#e0752d', '#1f9d6b', '#b04fd0', '#d13c5f', '#0e97a8', '#8a7a12'];
+const punto = c => { const x = el('i', 'punto'); x.style.background = PUNTOS[Math.max(0, cuentas.indexOf(c)) % PUNTOS.length]; return x };
+const conectar = c => esMs(c) ? conectaMs(correo(c)) : conecta(c);
+function drawCuentas() {
+  const listo = cid || mid;
+  $('setup').hidden = !!listo && !ajustes; $('reload').hidden = !cuentas.some(viva); $('perfil').hidden = !listo;
+  const boton = (texto, clase, f) => { const x = el('button', clase, texto); x.onclick = f; return x };
+  const mas = () => [boton('Añadir Gmail', 'suave', () => { $('hoja').close(); cid ? conecta() : abreAjustes() }), boton('Añadir Outlook', 'suave', () => { $('hoja').close(); mid ? conectaMs() : abreAjustes() })];
+  // En la pantalla principal solo sale lo que hace falta hacer ahora
+  $('cuentas').replaceChildren(...(!listo ? [] : cuentas.length ? cuentas.filter(c => !viva(c)).map(c => boton('Conectar ' + correo(c), 'suave', () => conectar(c))) : mas()));
+  const fila = (texto, n, on, f, c) => { const x = el('button', 'fila'); x.append(...(c ? [punto(c)] : []), el('span', '', texto), el('b', '', n)); x.setAttribute('aria-pressed', on); x.onclick = f; return x };
+  const filtra = c => () => { acc = c; $('hoja').close(); drawCuentas(); draw() };
+  $('hcuentas').replaceChildren(...(cuentas.filter(viva).length > 1 ? [fila('Todas las cuentas', T.length, !acc, filtra(''))] : []),
+    ...cuentas.map(c => viva(c) ? fila(correo(c), T.filter(t => t.cuenta === c).length, acc === c, filtra(c), c) : fila(correo(c), 'Conectar', false, () => { $('hoja').close(); conectar(c) }, c)));
+  $('hmas').replaceChildren(...mas());
+  $('quitar').replaceChildren(...cuentas.map(c => { const x = boton('Quitar ' + correo(c), 'suave', () => quita(x, c)); return x }), boton('Cambiar ID de cliente', 'suave', () => { $('hoja').close(); abreAjustes() }));
+}
+function quita(b, c) {
+  if (!b.dataset.ok) { b.dataset.ok = 1; b.className = 'rojo'; b.textContent = 'Confirmar: quitar ' + correo(c); setTimeout(() => { if (b.isConnected) drawCuentas() }, 4000); return }
+  if (llaves[c] && !esMs(c)) window.google?.accounts?.oauth2?.revoke(llaves[c].token, () => {});
+  delete llaves[c]; guardaLlaves(); cuentas = cuentas.filter(x => x !== c); pon('cuentas', cuentas); if (acc === c) acc = ''; load();
+}
+const IC = {
+  todo: 'M4 5h16v14H4zM4 14h5l1 2h4l1-2h5', imp: 'M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z', cur: 'M2.5 9L12 5l9.5 4L12 13zM6.5 11v5c3 2.3 8 2.3 11 0v-5', tra: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16', ofe: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5v.01', bor: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13' };
+const icono = k => { const v = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); v.setAttribute('viewBox', '0 0 24 24'); v.setAttribute('aria-hidden', 'true'); p.setAttribute('d', IC[k]); v.append(p); return v };
+function draw() {
+  const V = vis(), c = TABS.find(x => x.k === cat), rows = V.filter(t => has(t, c)), limpia = cat === 'bor' || cat === 'sub', e = $('empty'), S = senders().length;
+  $('titulo').textContent = limpia ? 'Limpiar' : c.t; $('cual').hidden = !acc; $('cual').textContent = correo(acc) + '  ×';
+  // «Limpiar» reúne lo borrable y las suscripciones
+  $('nav').replaceChildren(...TABS.filter(x => x !== SUB).map(x => {
+    const b = el('button'), n = V.filter(t => has(t, x) && t.labels.has('UNREAD')).length; b.append(icono(x.k), el('span', '', x.k === 'bor' ? 'Limpiar' : x.t));
+    if (n && x.k !== 'todo' && x.k !== 'bor') b.append(el('b', '', n > 99 ? '99+' : n)); b.setAttribute('aria-pressed', x.k === cat || (x.k === 'bor' && limpia)); b.onclick = () => { cat = x.k; draw(); scrollTo(0, 0) }; return b;
+  }));
+  $('seg').hidden = !limpia;
+  $('seg').replaceChildren(...[C[4], SUB].map(x => { const b = el('button', '', x.t + ' ' + (x === SUB ? S : V.filter(t => has(t, x)).length)); b.setAttribute('aria-pressed', x.k === cat); b.onclick = () => { cat = x.k; draw() }; return b }));
+  $('desc').hidden = !limpia; $('desc').textContent = c.d; e.hidden = cat !== 'bor' || !rows.length; e.textContent = rows.length === 1 ? 'Borrar 1 correo' : 'Borrar los ' + rows.length; $('head').hidden = !limpia;
+  $('rej').hidden = cat !== 'sub' || !rej.length;
+  if (cat === 'sub') drawSubs(); else $('list').replaceChildren(...(rows.length ? rows.map(row) : [el('li', 'nada', 'Nada por aquí')]));
+}
+function row(t) {
+  const li = el('li', t.labels.has('UNREAD') ? 'nuevo' : ''), a = el('a', 'm'), w = el('div', 'w'), p = el('div', 'para'), x = el('button', 'x');
+  a.href = enGmail(t); a.draggable = false;
+  w.append(el('span', 'q', t.nombre), el('span', 'f', when(t.fecha))); p.append(punto(t.cuenta), el('span', '', t.para));
+  a.append(w, el('div', 's', t.asunto || '(sin asunto)'), p);
+  x.setAttribute('aria-label', 'Borrar'); x.append(icono('bor')); x.onclick = () => trash([t], 'Correo en la papelera');
+  // Deslizar a la izquierda borra
+  let x0 = null, dx = 0, y0 = 0, movido = false;
+  a.onpointerdown = e => { if (e.pointerType !== 'mouse') { x0 = e.clientX; y0 = e.clientY; dx = 0 } movido = false };
+  a.onpointermove = e => { if (x0 == null) return; dx = Math.min(0, e.clientX - x0); if (dx < -8 && Math.abs(e.clientY - y0) < 40) { movido = true; a.style.transform = 'translateX(' + dx + 'px)'; li.classList.toggle('fuera', dx < -110) } };
+  const fin = borra => () => { if (x0 == null) return; x0 = null; a.style.transform = ''; li.classList.remove('fuera'); if (borra && dx < -110) trash([t], 'Correo en la papelera') };
+  a.onpointerup = fin(true); a.onpointercancel = fin(false);
+  a.onclick = e => { if (movido) { e.preventDefault(); return } if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); abre(t) };
+  li.append(x, a); return li;
+}
+const enGmail = t => esMs(t.cuenta) ? (/^https:\/\//.test(t.web || '') ? t.web : 'https://outlook.live.com/mail/') : 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(t.cuenta) + '#all/' + t.id;
+
+// ---------- Lector ----------
+let leyendo = null;
+function texto64(d, tipo) {
+  const b = Uint8Array.from(atob(d.replace(/-/g, '+').replace(/_/g, '/')), x => x.charCodeAt(0));
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b) } catch {}
+  try { return new TextDecoder((tipo.match(/charset="?([\w-]+)/i) || [])[1] || 'windows-1252').decode(b) } catch { return new TextDecoder().decode(b) }
+}
+function partes(p, r = { html: '', plano: '', adj: [] }) {
+  if (p.filename) r.adj.push(p.filename);
+  else if (p.body?.data && /^text\/(html|plain)$/.test(p.mimeType)) { const k = p.mimeType === 'text/html' ? 'html' : 'plano'; r[k] = r[k] || texto64(p.body.data, (p.headers || []).find(h => h.name.toLowerCase() === 'content-type')?.value || '') }
+  (p.parts || []).forEach(x => partes(x, r)); return r;
+}
+// Marco nuevo cada vez: así no se cuela en el historial y el botón Atrás cierra el correo.
+function cuerpo(html) { const v = $('lcuerpo'), n = v.cloneNode(); n.srcdoc = html; v.replaceWith(n) }
+async function abre(t) {
+  leyendo = { t, ms: [], i: 0, img: false }; const L = leyendo;
+  $('la').textContent = t.asunto || '(sin asunto)'; $('lde').textContent = 'De: ' + t.nombre + (t.nombre === t.de ? '' : ' <' + t.de + '>'); $('lpara').textContent = 'Para: ' + t.para; $('lf').textContent = 'Cargando…';
+  $('lgmail').href = enGmail(t); $('lgmail').textContent = 'Abrir en ' + (esMs(t.cuenta) ? 'Outlook' : 'Gmail'); $('ladj').textContent = ''; $('lant').hidden = $('lsig').hidden = $('limg').hidden = true; cuerpo('');
+  $('lmover').replaceChildren(...MAIN.map(c => { const o = el('option', '', c.t); o.value = c.k; o.selected = has(t, c); return o }));
+  if (!$('lector').open) { $('lector').showModal(); history.pushState({ lector: 1 }, '') }
+  try {
+    if (esMs(t.cuenta)) {
+      const m = await graph(t.cuenta, 'messages/' + encodeURIComponent(t.id) + '?$select=body,hasAttachments'), adj = m.hasAttachments ? (await graph(t.cuenta, 'messages/' + encodeURIComponent(t.id) + '/attachments?$select=name,isInline')).value.filter(a => !a.isInline).map(a => a.name) : [];
+      if (leyendo !== L) return; const web = m.body?.contentType === 'html';
+      L.ms = [{ fecha: t.fecha, p: { html: web ? m.body.content : '', plano: web ? '' : m.body?.content || '', adj } }];
+    } else {
+      const h = await api(t.cuenta, 'threads/' + t.id + '?format=full'); if (leyendo !== L) return;
+      L.ms = h.messages.filter(m => !(m.labelIds || []).includes('DRAFT')).map(m => { const H = n => (m.payload.headers || []).find(y => y.name.toLowerCase() === n)?.value || ''; return { fecha: +m.internalDate, de: H('from'), para: (m.labelIds || []).includes('SENT') ? H('to') : destino(t.cuenta, H), p: partes(m.payload) } });
+    }
+    L.i = L.ms.length - 1; pinta();
+    if (t.labels.has('UNREAD')) { await etiqueta(t, [], ['UNREAD']); t.labels.delete('UNREAD'); draw() }
+  } catch (e) { if (leyendo === L) $('lf').textContent = e.message }
+}
+function pinta() {
+  const { ms, i, img, t } = leyendo, m = ms[i]; if (!m) { $('lf').textContent = 'Este correo no tiene contenido.'; return }
+  const p = m.p, donde = esMs(t.cuenta) ? 'Outlook' : 'Gmail';
+  if (m.de) $('lde').textContent = 'De: ' + m.de; $('lpara').textContent = 'Para: ' + (m.para || t.para);
+  $('lf').textContent = new Date(m.fecha).toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }) + (ms.length > 1 ? ' · mensaje ' + (i + 1) + ' de ' + ms.length : '');
+  $('ladj').textContent = p.adj.length ? 'Adjuntos (ábrelos en ' + donde + '): ' + p.adj.join(', ') : '';
+  $('lant').hidden = i === 0; $('lsig').hidden = i >= ms.length - 1; $('limg').hidden = img || !/<img|url\(/i.test(p.html);
+  const esc = x => x.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  // El correo se muestra aislado: sin scripts ni formularios, y sin imágenes remotas hasta que las pidas.
+  cuerpo('<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:' + (img ? ' https:' : '') + '"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width"><base target="_blank"><style>body{margin:12px;font:16px/1.5 Arial,sans-serif;color:#000;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>' + (p.html || '<div style="white-space:pre-wrap">' + esc(p.plano || 'Este correo no tiene texto.') + '</div>'));
+}
+$('lant').onclick = () => { leyendo.i--; leyendo.img = false; pinta() };
+$('lsig').onclick = () => { leyendo.i++; leyendo.img = false; pinta() };
+$('limg').onclick = () => { leyendo.img = true; pinta() };
+$('lmover').onchange = () => { const t = leyendo.t, c = MAIN.find(c => c.k === $('lmover').value); $('lector').close(); move(t, c) };
+$('lcerrar').onclick = () => $('lector').close();
+$('lborrar').onclick = () => { const t = leyendo.t; $('lector').close(); trash([t], 'Correo en la papelera') };
+$('lector').onclose = () => { leyendo = null; cuerpo(''); if (history.state?.lector) history.back() };
+addEventListener('popstate', () => { if ($('lector').open) $('lector').close() });
+
+async function move(t, c) {
+  const m = ids[t.cuenta], old = MAIN.filter(x => x !== c && has(t, x)).map(x => m[x.n]);
+  if (MAIN.indexOf(c) < 3 && has(t, SUB)) old.push(m[SUB.n]);
+  try {
+    await etiqueta(t, [m[c.n]], old); t.labels.add(m[c.n]); old.forEach(i => t.labels.delete(i));
+    sabe[norm(t.de)] = c.k; pon('aprendido', sabe); draw(); toast('Movido a ' + c.t + '. Lo próximo de ' + t.nombre + ' irá ahí.');
+  } catch (e) { draw(); toast(e.message) }
+}
+async function trash(a, msg) {
+  const done = []; T = T.filter(t => !a.includes(t)); draw();
+  const bad = await each(a, async t => { await tira(t); done.push(t) });
+  const vuelve = x => { T = T.concat(x).sort((p, q) => q.fecha - p.fecha); draw() };
+  if (bad) vuelve(a.filter(t => !done.includes(t)));
+  const undo = async () => { const ok = [], b = await each(done, async t => { await recupera(t); ok.push(t) }); vuelve(ok); if (b) toast(b + ' siguen en la papelera.') };
+  toast(bad ? done.length + ' en la papelera; ' + bad + ' han fallado' : msg, done.length ? undo : null); return undo;
+}
+$('empty').onclick = () => { const r = vis().filter(t => has(t, C[4])); trash(r, r.length === 1 ? '1 correo en la papelera' : r.length + ' correos en la papelera') };
+function senders() { const m = new Map(); vis().filter(descartable).forEach(t => { const k = norm(t.de); if (rej.some(r => norm(r.de) === k)) return; m.has(k) ? m.get(k).push(t) : m.set(k, [t]) }); return [...m].sort((a, b) => b[1].length - a[1].length) }
+const enlace = t => (t.baja.match(/<(https:\/\/[^>]+)>/i) || [])[1] || '';
+function drawSubs() {
+  const S = senders();
+  $('list').replaceChildren(...(S.length ? S.map(([k, a]) => {
+    const t = a[0], li = el('li', 'sub'), d = el('div'), b = el('button', 'rojo', 'Rechazar');
+    d.append(el('div', 's', t.nombre), el('div', 'p', (a.length === 1 ? '1 correo' : a.length + ' correos') + ' en 30 días'));
+    b.onclick = () => { b.disabled = true; reject(a) }; li.append(d, b); return li;
+  }) : [el('li', 'nada', 'No quedan suscripciones por revisar')]));
+  $('rejl').replaceChildren(...rej.map(r => { const li = el('li', 'sub'), d = el('div'), box = el('div', 'links'), b = el('button', 'suave', 'Readmitir'); d.append(el('div', 's', r.nombre), el('div', 'p', r.de)); box.style.flex = 'none';
+    if (/^https:\/\//.test(r.web || '')) { const w = el('a', 'btn suave', 'Página de baja'); w.href = r.web; w.target = '_blank'; w.rel = 'noopener noreferrer'; box.append(w) }
+    b.onclick = () => { readmite(r.de); draw() }; box.append(b); li.append(d, box); return li }));
+}
+const readmite = de => { rej = rej.filter(r => norm(r.de) !== norm(de)); pon('rechazados', rej) };
+async function reject(a) {
+  // Una misma lista puede llegar a varias cuentas: se pide la baja en cada una.
+  const t = a[0], porCuenta = [...new Map(a.map(x => [x.cuenta, x])).values()];
+  let pedidas = 0, visitadas = 0;
+  rej.push({ de: t.de, nombre: t.nombre, web: t.unClic ? '' : enlace(t) }); pon('rechazados', rej);
+  for (const x of porCuenta) {
+    const u = enlace(x); if (!u) continue; const comun = { mode: 'no-cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) };
+    try { if (x.unClic) { await fetch(u, { ...comun, method: 'POST', body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }) }); pedidas++ } else { await fetch(u, comun); visitadas++ } } catch (e) { console.warn(e) }
+  }
+  const undo = await trash(a, '');
+  toast(t.nombre + ': ' + (pedidas ? 'baja solicitada. ' : visitadas ? 'página de baja visitada; puede pedir confirmación. ' : 'no tiene baja automática. ') + 'Sus próximos boletines irán a la papelera.', async () => { readmite(t.de); await undo() });
+}
+
+// ---------- Arranque ----------
+$('origen').textContent = location.origin; $('vuelta').textContent = vuelta;
+$('setup').onsubmit = e => {
+  e.preventDefault(); const g = $('cid').value.trim(), m = $('mid').value.trim();
+  $('cerr').textContent = g && !/^[\w-]+\.apps\.googleusercontent\.com$/.test(g) ? 'El de Google debe terminar en .apps.googleusercontent.com' : m && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(m) ? 'El de Microsoft tiene esta forma: 00000000-0000-0000-0000-000000000000' : !g && !m ? 'Pega al menos uno.' : '';
+  if ($('cerr').textContent) return; cid = g; mid = m; pon('cid', g); pon('mid', m); ajustes = false; load();
+};
+$('reload').onclick = load; $('perfil').onclick = () => $('hoja').showModal(); $('cual').onclick = () => { acc = ''; drawCuentas(); draw() };
+$('hoja').onclick = e => { if (e.target === $('hoja')) $('hoja').close() };
+let inst; addEventListener('beforeinstallprompt', e => { e.preventDefault(); inst = e; $('instalar').hidden = false });
+$('instalar').onclick = () => { inst?.prompt(); $('instalar').hidden = true };
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
+vuelveMs().then(() => load(), e => load().then(() => toast(e.message)));
