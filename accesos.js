@@ -2,12 +2,12 @@
 // Acceso a Google y Microsoft. No contiene claves: los ID de cliente se ponen en la app.
 
 // ---------- Gmail ----------
-async function api(cuenta, ruta, cuerpo, intento = 0) {
+async function api(cuenta, ruta, cuerpo, intento = 0, metodo = cuerpo ? 'POST' : 'GET') {
   if (!viva(cuenta)) throw caducada(cuenta);
-  const r = await fetch(API + ruta, { method: cuerpo ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + llaves[cuenta].token, ...(cuerpo ? { 'Content-Type': 'application/json' } : {}) }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+  const r = await fetch(API + ruta, { method: metodo, headers: { Authorization: 'Bearer ' + llaves[cuenta].token, ...(cuerpo ? { 'Content-Type': 'application/json' } : {}) }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
   if (r.ok) return r.json();
   const texto = await r.text();
-  if ((r.status === 429 || r.status >= 500 || (r.status === 403 && /rateLimit/i.test(texto))) && intento < 4) { await new Promise(s => setTimeout(s, 800 * 2 ** intento)); return api(cuenta, ruta, cuerpo, intento + 1) }
+  if ((r.status === 429 || r.status >= 500 || (r.status === 403 && /rateLimit/i.test(texto))) && intento < 4) { await new Promise(s => setTimeout(s, 800 * 2 ** intento)); return api(cuenta, ruta, cuerpo, intento + 1, metodo) }
   if (r.status === 401) { delete llaves[cuenta]; guardaLlaves(); drawCuentas(); throw caducada(cuenta) }
   if (r.status === 403 && /accessNotConfigured|has not been used/i.test(texto)) throw Error('Falta activar la Gmail API en tu proyecto de Google Cloud.');
   throw Error('Gmail ha respondido con un error (' + r.status + ').');

@@ -9,6 +9,8 @@ const C = [
   { k: 'ofe', n: '4 Ofertas reales', t: 'Ofertas', d: 'Descuentos con cifra concreta o de tu lista de deseados.' },
   { k: 'bor', n: '5 Se puede borrar', t: 'Basura', d: 'Publicidad y ruido. La app lo saca sola de tu bandeja de entrada y no te avisa. Con un toque va todo a la papelera.' },
   { k: 'sub', n: '6 Suscripciones', t: 'Suscripciones', d: 'Un toque: se pide la baja, sus boletines van a la papelera y los siguientes se descartan cada vez que abras la app. Los recibos y avisos de cuenta no se tocan.' }];
+// Marca de «ya lo he visto»: sale de Principal, sin borrarse ni salir de la bandeja
+const VISTO = { n: '7 Visto' };
 const SUB = C[5], MAIN = C.slice(0, 5);
 // Pestañas de abajo. «Principal» es lo que importa; la publicidad queda apartada en «Promos».
 const TABS = [{ k: 'pri', t: 'Principal' }, C[1], C[2], { k: 'pro', t: 'Promos' }], PROMOS = [C[4], C[3], SUB], BASURA = C[4];
@@ -26,11 +28,39 @@ const guardaLlaves = () => { try { sessionStorage.setItem('llaves', JSON.stringi
 const viva = c => llaves[c] && (esMs(c) ? llaves[c].hasta : llaves[c].fin) > Date.now() + 6e4;
 const caducada = c => Error('La sesión de ' + correo(c) + ' ha caducado. Vuelve a conectarla.');
 
+let busca = null, R = []; // búsqueda abierta y lo encontrado en las cuentas
 let cat = 'pri', abierto = {}, acc = '', T = [], ids = {}, undoFn, tm;
 const st = t => $('st').textContent = t;
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e };
 const each = async (a, f, n = 4) => { let i = 0, bad = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < a.length) { const x = a[i++]; try { await f(x) } catch (e) { bad++; console.warn(e) } } })); return bad };
 const norm = a => { const [l, d = ''] = String(a).toLowerCase().split('@'); return l.replace(/\./g, '') + '@' + d };
+// Lo que decides sobre cada remitente (su grupo y si lo rechazas) se guarda en este dispositivo y, como etiquetas
+// ocultas, en cada Gmail: «Correo en orden/remitente grupo ok|baja fecha». Así vale en todos tus dispositivos. Gana lo último.
+const CAJON = 'Correo en orden/', memos = {};
+let memoria = lee('memoria', null);
+if (!memoria) { memoria = {}; const pasa = (de, x) => { const k = norm(de); memoria[k] = { g: '-', r: 0, t: 1, ...memoria[k], ...x } }; Object.keys(sabe).forEach(k => pasa(k, { g: sabe[k] })); rej.forEach(r => pasa(r.de, { r: 1 })); pon('memoria', memoria) }
+const leeMemo = n => { const m = n.startsWith(CAJON) && n.slice(CAJON.length).match(/^(\S+@\S+) (imp|cur|tra|ofe|bor|-) (ok|baja) ([0-9a-z]+)$/); return m && [m[1], { g: m[2], r: m[3] === 'baja' ? 1 : 0, t: parseInt(m[4], 36) }] };
+function aplicaMemoria() {
+  sabe = Object.fromEntries(Object.entries(memoria).filter(([, m]) => m.g !== '-').map(([k, m]) => [k, m.g]));
+  rej = Object.keys(memoria).filter(k => memoria[k].r).map(k => rej.find(r => norm(r.de) === k) || { de: k, nombre: k, web: '' });
+  pon('memoria', memoria); pon('aprendido', sabe); pon('rechazados', rej);
+}
+function juntaMemoria() {
+  for (const M of Object.values(memos)) for (const [k, n] of Object.entries(M)) {
+    const m = memoria[k];
+    if (!m || n.t > m.t) memoria[k] = { g: n.g, r: n.r, t: n.t };
+    else if (n.t === m.t) memoria[k] = { g: n.g > m.g ? n.g : m.g, r: n.r | m.r, t: m.t };
+  }
+  aplicaMemoria();
+}
+let cadena = Promise.resolve();
+const subeMemoria = () => cadena = cadena.then(async () => {
+  for (const c of Object.keys(memos).filter(viva)) await each(Object.entries(memoria).filter(([k, m]) => { const s = memos[c][k]; return k.length < 180 && (!s || s.t < m.t || s.g !== m.g || s.r !== m.r) }), async ([k, m]) => {
+    const s = memos[c][k], cuerpo = { name: CAJON + k + ' ' + m.g + ' ' + (m.r ? 'baja' : 'ok') + ' ' + m.t.toString(36), labelListVisibility: 'labelHide', messageListVisibility: 'hide' };
+    const l = await api(c, 'labels' + (s ? '/' + s.id : ''), cuerpo, 0, s ? 'PATCH' : 'POST'); memos[c][k] = { ...m, id: s?.id || l.id };
+  }, 2);
+}).catch(console.warn);
+function anota(de, x) { const k = norm(de), m = memoria[k] || { g: '-', r: 0, t: 0 }; memoria[k] = { ...m, ...x, t: Math.max(Math.floor(Date.now() / 1000), m.t + 1) }; aplicaMemoria(); subeMemoria() }
 const plano = h => new DOMParser().parseFromString(h || '', 'text/html').documentElement.textContent;
 const has = (t, c) => t.labels.has(ids[t.cuenta]?.[c.n]);
 const group = t => MAIN.find(c => has(t, c));
@@ -41,19 +71,21 @@ $('undo').onclick = async () => { const f = undoFn; $('toast').hidden = true; if
 
 // ---------- Leer Outlook ----------
 async function leeMs(c) {
-  ids[c] = Object.fromEntries(C.map(g => [g.n, g.n])); // en Outlook los grupos son categorías
+  ids[c] = Object.fromEntries([...C, VISTO].map(g => [g.n, g.n])); // en Outlook los grupos son categorías
   const out = [], desde = new Date(Date.now() - 30 * 864e5).toISOString();
-  let u = 'mailFolders/inbox/messages?' + new URLSearchParams({ $filter: 'receivedDateTime ge ' + desde, $orderby: 'receivedDateTime desc', $top: '50', $select: 'id,subject,from,toRecipients,ccRecipients,bodyPreview,receivedDateTime,isRead,categories,webLink,internetMessageHeaders' });
+  let u = 'mailFolders/inbox/messages?' + new URLSearchParams({ $filter: 'receivedDateTime ge ' + desde, $orderby: 'receivedDateTime desc', $top: '50', $select: CAMPOS });
   while (u && out.length < 300) {
     const h = await graph(c, u);
-    for (const m of h.value || []) {
-      const f = m.from?.emailAddress || {}, H = n => (m.internetMessageHeaders || []).find(y => y.name.toLowerCase() === n)?.value || (n === 'to' ? lista(m.toRecipients) : n === 'cc' ? lista(m.ccRecipients) : '');
-      out.push({ id: m.id, cuenta: c, web: m.webLink, de: f.address || '', nombre: f.name || f.address || '', para: destino(c, H), asunto: m.subject || '', texto: m.bodyPreview || '', fecha: Date.parse(m.receivedDateTime),
-        baja: H('list-unsubscribe'), unClic: /one-click/i.test(H('list-unsubscribe-post')), labels: new Set([...(m.categories || []), ...(m.isRead ? [] : ['UNREAD'])]) });
-    }
+    out.push(...(h.value || []).map(m => correoMs(c, m)));
     u = h['@odata.nextLink'];
   }
   return { out, mal: 0 };
+}
+const CAMPOS = 'id,subject,from,toRecipients,ccRecipients,bodyPreview,receivedDateTime,isRead,categories,webLink,internetMessageHeaders';
+function correoMs(c, m) {
+      const f = m.from?.emailAddress || {}, H = n => (m.internetMessageHeaders || []).find(y => y.name.toLowerCase() === n)?.value || (n === 'to' ? lista(m.toRecipients) : n === 'cc' ? lista(m.ccRecipients) : '');
+  return { id: m.id, cuenta: c, web: m.webLink, de: f.address || '', nombre: f.name || f.address || '', para: destino(c, H), asunto: m.subject || '', texto: m.bodyPreview || '', fecha: Date.parse(m.receivedDateTime),
+        baja: H('list-unsubscribe'), unClic: /one-click/i.test(H('list-unsubscribe-post')), labels: new Set([...(m.categories || []), ...(m.isRead ? [] : ['UNREAD'])]) };
 }
 const lista = x => (x || []).map(y => y.emailAddress?.address).filter(Boolean).join(', ');
 
@@ -77,20 +109,25 @@ function destino(clave, H) {
 
 async function leeCuenta(c) {
   if (esMs(c)) return leeMs(c);
-  const L = await api(c, 'labels'), m = {}; (L.labels || []).forEach(l => m[l.name] = l.id);
-  for (const g of C) if (!m[g.n]) m[g.n] = (await api(c, 'labels', { name: g.n })).id;
+  const L = await api(c, 'labels'), m = {}, M = {};
+  (L.labels || []).forEach(l => { const x = leeMemo(l.name); if (!x) m[l.name] = l.id; else if (!M[x[0]] || M[x[0]].t < x[1].t) M[x[0]] = { ...x[1], id: l.id } });
+  memos[c] = M;
+  for (const g of [...C, VISTO]) if (!m[g.n]) m[g.n] = (await api(c, 'labels', { name: g.n })).id;
   ids[c] = m;
   let lista = [], tok = '';
   do { const r = await api(c, 'threads?maxResults=100&q=' + encodeURIComponent('{in:inbox label:5-se-puede-borrar} newer_than:30d') + (tok ? '&pageToken=' + tok : '')); lista.push(...(r.threads || [])); tok = r.nextPageToken || '' } while (tok && lista.length < 300);
-  const out = [], q = ['From', 'To', 'Cc', 'X-Forwarded-For', 'Subject', 'List-Unsubscribe', 'List-Unsubscribe-Post'].map(h => 'metadataHeaders=' + h).join('&');
-  const mal = await each(lista, async x => {
-    const h = await api(c, 'threads/' + x.id + '?format=metadata&' + q), ms = h.messages.filter(y => !(y.labelIds || []).includes('SENT')), u = ms.at(-1) || h.messages.at(-1);
+  const out = [], mal = await each(lista, async x => { out.push(await leeHilo(c, x.id)) });
+  return { out, mal, mas: !!tok };
+}
+const CABECERAS = ['From', 'To', 'Cc', 'X-Forwarded-For', 'Subject', 'List-Unsubscribe', 'List-Unsubscribe-Post'].map(h => 'metadataHeaders=' + h).join('&');
+async function leeHilo(c, id) {
+    const h = await api(c, 'threads/' + id + '?format=metadata&' + CABECERAS), ms = h.messages.filter(y => !(y.labelIds || []).includes('SENT')), u = ms.at(-1) || h.messages.at(-1);
     const H = n => (u.payload?.headers || []).find(y => y.name.toLowerCase() === n)?.value || '';
     const f = H('from'), dir = (f.match(/<([^>]+)>/)?.[1] || f).trim();
-    out.push({ id: x.id, cuenta: c, de: dir, nombre: f.replace(/<[^>]+>/, '').replace(/"/g, '').trim() || dir, para: destino(c, H), asunto: H('subject'), texto: plano(u.snippet), fecha: +u.internalDate,
-      baja: H('list-unsubscribe'), unClic: /one-click/i.test(H('list-unsubscribe-post')), promo: (u.labelIds || []).includes('CATEGORY_PROMOTIONS'), labels: new Set(h.messages.flatMap(y => y.labelIds || [])) });
-  });
-  return { out, mal, mas: !!tok };
+    const labels = new Set(h.messages.flatMap(y => y.labelIds || [])), v = ids[c][VISTO.n];
+    if (!(u.labelIds || []).includes(v)) labels.delete(v); // ha llegado algo nuevo a la conversación: vuelve a Principal
+    return { id, cuenta: c, de: dir, nombre: f.replace(/<[^>]+>/, '').replace(/"/g, '').trim() || dir, para: destino(c, H), asunto: H('subject'), texto: plano(u.snippet), fecha: +u.internalDate,
+      baja: H('list-unsubscribe'), unClic: /one-click/i.test(H('list-unsubscribe-post')), promo: (u.labelIds || []).includes('CATEGORY_PROMOTIONS'), labels };
 }
 
 // Lo último que se vio, para enseñarlo al abrir. Solo remitente, asunto y fecha; nunca el contenido.
@@ -109,7 +146,7 @@ async function load() {
   const antes = T;
   await Promise.all(activas.map(async c => { try { const r = await leeCuenta(c); todo.push(...r.out); mal += r.mal } catch (e) { fallos.push(e.message); todo.push(...antes.filter(t => t.cuenta === c)) } }));
   todo.push(...antes.filter(t => cuentas.includes(t.cuenta) && !activas.includes(t.cuenta))); // las que faltan por conectar, como estaban
-  T = todo.sort((a, b) => b.fecha - a.fecha);
+  T = todo.sort((a, b) => b.fecha - a.fecha); juntaMemoria();
   // Clasifica lo que aún no tiene grupo
   mal += await each(T.filter(t => !group(t) && viva(t.cuenta)), async t => {
     const g = MAIN.find(c => c.k === (sabe[norm(t.de)] || clasificar(t))), l = [ids[t.cuenta][g.n]];
@@ -123,7 +160,7 @@ async function load() {
   const idos = new Set(); mal += await each(fuera, async t => { await tira(t); idos.add(t) });
   T = T.filter(t => !idos.has(t));
   st((fallos.length ? fallos.join(' ') + ' ' : '') + (T.length ? '' : 'No hay correos en los últimos 30 días.') + (idos.size ? idos.size + ' rechazados a la papelera. ' : '') + (mal ? mal + ' no se han podido procesar.' : ''));
-  $('reload').disabled = false; $('reload').classList.remove('gira'); drawCuentas(); draw(); guardaUltimo();
+  $('reload').disabled = false; $('reload').classList.remove('gira'); drawCuentas(); draw(); guardaUltimo(); subeMemoria();
 }
 const descartable = t => has(t, SUB) && !MAIN.slice(0, 3).some(c => has(t, c));
 
@@ -136,7 +173,7 @@ const punto = c => { const x = el('i', 'punto'); x.style.background = PUNTOS[Mat
 const conectar = c => esMs(c) ? conectaMs(correo(c)) : conecta(c);
 function drawCuentas() {
   const listo = cid || mid;
-  $('setup').hidden = !!listo && !ajustes; $('reload').hidden = !cuentas.some(viva); $('perfil').hidden = !listo;
+  $('setup').hidden = !!listo && !ajustes; $('reload').hidden = busca != null || !cuentas.some(viva); $('perfil').hidden = busca != null || !listo; $('lupa').hidden = !cuentas.length;
   const boton = (texto, clase, f) => { const x = el('button', clase, texto); x.onclick = f; return x };
   const mas = () => [boton('Añadir Gmail', 'suave', () => { $('hoja').close(); cid ? conecta() : abreAjustes() }), boton('Añadir Outlook', 'suave', () => { $('hoja').close(); mid ? conectaMs() : abreAjustes() })];
   // En la pantalla principal solo sale lo que hace falta hacer ahora
@@ -158,25 +195,25 @@ function quita(b, c) {
   delete llaves[c]; guardaLlaves(); cuentas = cuentas.filter(x => x !== c); pon('cuentas', cuentas); if (acc === c) acc = ''; T = T.filter(t => t.cuenta !== c); guardaUltimo(); load();
 }
 const IC = {
-  pri: 'M4 5h16v14H4zM4 14h5l1 2h4l1-2h5', cur: 'M2.5 9L12 5l9.5 4L12 13zM6.5 11v5c3 2.3 8 2.3 11 0v-5', tra: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16', pro: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5v.01', bor: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13' };
+  pri: 'M4 5h16v14H4zM4 14h5l1 2h4l1-2h5', cur: 'M2.5 9L12 5l9.5 4L12 13zM6.5 11v5c3 2.3 8 2.3 11 0v-5', tra: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16', pro: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5v.01', bor: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', lupa: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', cierra: 'M6 6l12 12M18 6L6 18', visto: 'M5 12.5l4.5 4.5L19 7.5', vuelve: 'M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-2' };
 const icono = k => { const v = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); v.setAttribute('viewBox', '0 0 24 24'); v.setAttribute('aria-hidden', 'true'); p.setAttribute('d', IC[k]); v.append(p); return v };
 const boton = (texto, activo, f) => { const b = el('button', '', texto); b.setAttribute('aria-pressed', activo); b.onclick = f; return b };
 // Grupo plegado: solo se ve el título y cuántos hay
 function pliegue(titulo, filas) {
   if (!filas.length) return [];
   const li = el('li', 'pliegue'), b = el('button', '', titulo), on = !!abierto[titulo]; b.append(el('b', '', filas.length)); b.setAttribute('aria-expanded', on); b.onclick = () => { abierto[titulo] = !on; draw() }; li.append(b);
-  return [li, ...(on ? agrupa(filas) : [])];
+  return [li, ...(on ? agrupa(filas, true) : [])];
 }
 // Tres o más correos del mismo remitente se juntan en una línea con el más reciente
-function agrupa(filas) {
+function agrupa(filas, deslizable) {
   const m = new Map(); filas.forEach(t => { const k = t.cuenta + ' ' + norm(t.de); m.has(k) ? m.get(k).push(t) : m.set(k, [t]) });
   return [...m].flatMap(([k, a]) => {
     if (a.length < 3) return a.map(t => [t]); return [[a[0], k, a]];
   }).sort((x, y) => y[0].fecha - x[0].fecha).flatMap(([t, k, a]) => {
-    if (!a) return [row(t)];
-    const li = el('li', 'grupo' + (a.some(x => x.labels.has('UNREAD')) ? ' nuevo' : '')), b = el('button'), w = el('div', 'w'), p = el('div', 'para'), on = !!abierto[k];
+    if (!a) return [row(t, deslizable)];
+    const li = el('li', 'grupo' + (a.some(x => x.labels.has('UNREAD')) ? ' nuevo' : '')), b = el('button', 'm'), w = el('div', 'w'), p = el('div', 'para'), on = !!abierto[k], v = botonVisto(a);
     w.append(el('span', 'q', t.nombre + ' · ' + a.length + ' correos'), el('span', 'f', when(t.fecha))); p.append(punto(t.cuenta), el('span', '', t.para)); b.append(w, el('div', 's', t.asunto || '(sin asunto)'), p);
-    b.setAttribute('aria-expanded', on); b.onclick = () => { abierto[k] = !on; draw() }; li.append(b); return [li, ...(on ? a.map(x => { const f = row(x); f.classList.add('dentro-grupo'); return f }) : [])];
+    b.setAttribute('aria-expanded', on); const seMueve = desliza(li, b, null, v.onclick); b.onclick = () => { if (seMueve()) return; abierto[k] = !on; draw() }; li.append(v, b); return [li, ...(on ? a.map(x => { const f = row(x, true); f.classList.add('dentro-grupo'); return f }) : [])];
   });
 }
 // Código de inicio de sesión de la última hora, bien grande
@@ -187,10 +224,13 @@ function tarjeta(t) {
   return li;
 }
 function draw() {
+  if (busca != null) return drawBusca();
+  $('nav').hidden = false;
   const V = vis(), promos = PROMOS.some(c => c.k === cat), e = $('empty');
   $('titulo').textContent = promos ? 'Promos' : TABS.find(x => x.k === cat).t; $('cual').hidden = !acc; $('cual').textContent = correo(acc) + '  ×';
   const actuales = t => t.fecha > Date.now() - 7 * 864e5, esCodigo = t => codigo(t) !== null, fresco = t => esCodigo(t) && t.fecha > Date.now() - 36e5;
-  const importa = V.filter(t => enTab(t, 'pri') && !esAviso(t) && !esCodigo(t)), nuevos = importa.filter(actuales), hoy = new Date().setHours(0, 0, 0, 0);
+  const visto = t => has(t, VISTO), P = V.filter(t => enTab(t, 'pri') && !visto(t));
+  const importa = P.filter(t => !esAviso(t) && !esCodigo(t)), nuevos = importa.filter(actuales), hoy = new Date().setHours(0, 0, 0, 0);
   $('nav').replaceChildren(...TABS.map(x => {
     const on = x.k === cat || (x.k === 'pro' && promos), b = boton('', on, () => { cat = x.k === 'pro' ? 'bor' : x.k; draw(); scrollTo(0, 0) }), n = (x.k === 'pri' ? nuevos : V.filter(t => x.k !== 'pro' && enTab(t, x.k))).filter(t => t.labels.has('UNREAD')).length;
     b.append(icono(x.k), el('span', '', x.t)); if (n) b.append(el('b', '', n > 99 ? '99+' : n)); return b;
@@ -202,23 +242,41 @@ function draw() {
     $('desc').textContent = c.d; e.hidden = cat !== 'bor' || !rows.length; e.textContent = rows.length === 1 ? 'Borrar 1 correo' : 'Borrar los ' + rows.length;
     if (cat === 'sub') drawSubs(); else $('list').replaceChildren(...(rows.length ? rows.map(row) : [el('li', 'nada', 'Nada por aquí')]));
   } else if (cat === 'pri') {
-    $('list').replaceChildren(...V.filter(fresco).map(tarjeta), ...(nuevos.length ? agrupa(nuevos) : [el('li', 'nada', 'Todo al día')]), ...pliegue('Avisos y recibos', V.filter(t => enTab(t, 'pri') && (esAviso(t) || (esCodigo(t) && !fresco(t))))), ...pliegue('Apartados hoy', V.filter(t => has(t, BASURA) && t.fecha >= hoy)), ...pliegue('Más de una semana', importa.filter(t => !actuales(t))));
+    $('list').replaceChildren(...V.filter(t => fresco(t) && !visto(t)).map(tarjeta), ...(nuevos.length ? agrupa(nuevos, true) : [el('li', 'nada', 'Todo al día')]), ...pliegue('Avisos y recibos', P.filter(t => esAviso(t) || (esCodigo(t) && !fresco(t)))), ...pliegue('Apartados hoy', V.filter(t => has(t, BASURA) && t.fecha >= hoy)), ...pliegue('Más de una semana', importa.filter(t => !actuales(t))), ...pliegue('Vistos', V.filter(t => enTab(t, 'pri') && visto(t))));
   } else { const rows = V.filter(t => enTab(t, cat)); $('list').replaceChildren(...(rows.length ? rows.map(row) : [el('li', 'nada', 'Nada por aquí')])) }
 }
-function row(t) {
+// Deslizar: a la izquierda borra, a la derecha marca como visto. Devuelve si el último toque fue un deslizamiento.
+function desliza(li, a, izq, der) {
+  let x0 = null, dx = 0, y0 = 0, movido = false;
+  a.onpointerdown = e => { if (e.pointerType !== 'mouse') { x0 = e.clientX; y0 = e.clientY; dx = 0 } movido = false };
+  a.onpointermove = e => { if (x0 == null) return; dx = Math.max(izq ? -innerWidth : 0, Math.min(der ? innerWidth : 0, e.clientX - x0)); if (movido || (Math.abs(dx) > 10 && Math.abs(e.clientY - y0) < 40)) { movido = true; a.style.transform = 'translateX(' + dx + 'px)'; li.classList.toggle('fuera', dx < -110); li.classList.toggle('hecho', dx > 110) } };
+  const fin = vale => () => { if (x0 == null) return; x0 = null; a.style.transform = ''; li.classList.remove('fuera', 'hecho'); if (vale && movido) { if (dx < -110) izq(); else if (dx > 110) der() } };
+  a.onpointerup = fin(true); a.onpointercancel = fin(false); return () => movido;
+}
+function botonVisto(a) {
+  const ya = a.every(t => has(t, VISTO)), v = el('button', 'v'); v.setAttribute('aria-label', ya ? 'Devolver a Principal' : 'Visto'); v.title = ya ? 'Devolver a Principal' : 'Visto'; v.append(icono(ya ? 'vuelve' : 'visto')); v.onclick = () => marcaVisto(a, !ya); return v;
+}
+async function marcaVisto(a, si) {
+  const v = t => ids[t.cuenta]?.[VISTO.n]; if (a.some(t => !viva(t.cuenta) || !v(t))) { toast('Conecta la cuenta y espera a que cargue para marcarlo.'); return }
+  const antes = new Map(a.map(t => [t, new Set(t.labels)]));
+  // Pone en cada correo las etiquetas que tocan; se ve al momento y, si Gmail falla, se deja como estaba.
+  const pon1 = async destino => {
+    const era = new Map(a.map(t => [t, t.labels])); a.forEach(t => { t.labels = destino(t) }); draw();
+    const mal = await each(a, async t => { const e = era.get(t), n = t.labels; try { await etiqueta(t, [...n].filter(x => !e.has(x)), [...e].filter(x => !n.has(x))) } catch (x) { t.labels = e; throw x } });
+    if (mal) draw(); guardaUltimo(); return mal;
+  };
+  const mal = await pon1(t => { const n = new Set(t.labels); if (si) { n.add(v(t)); n.delete('UNREAD') } else n.delete(v(t)); return n });
+  toast(mal ? mal + (mal === 1 ? ' no se ha podido cambiar.' : ' no se han podido cambiar.') : si ? (a.length === 1 ? 'Visto' : a.length + ' vistos') + '. No se ha borrado.' : 'De vuelta en Principal', async () => { if (await pon1(t => new Set(antes.get(t)))) toast('No se ha podido deshacer del todo.') });
+}
+function row(t, deslizable) {
   const li = el('li', t.labels.has('UNREAD') ? 'nuevo' : ''), a = el('a', 'm'), w = el('div', 'w'), p = el('div', 'para'), x = el('button', 'x');
   a.href = enGmail(t); a.draggable = false;
   w.append(el('span', 'q', t.nombre), el('span', 'f', when(t.fecha))); p.append(punto(t.cuenta), el('span', '', t.para));
   a.append(w, el('div', 's', t.asunto || '(sin asunto)'), p);
   x.setAttribute('aria-label', 'Borrar'); x.append(icono('bor')); x.onclick = () => trash([t], 'Correo en la papelera');
-  // Deslizar a la izquierda borra
-  let x0 = null, dx = 0, y0 = 0, movido = false;
-  a.onpointerdown = e => { if (e.pointerType !== 'mouse') { x0 = e.clientX; y0 = e.clientY; dx = 0 } movido = false };
-  a.onpointermove = e => { if (x0 == null) return; dx = Math.min(0, e.clientX - x0); if (dx < -8 && Math.abs(e.clientY - y0) < 40) { movido = true; a.style.transform = 'translateX(' + dx + 'px)'; li.classList.toggle('fuera', dx < -110) } };
-  const fin = borra => () => { if (x0 == null) return; x0 = null; a.style.transform = ''; li.classList.remove('fuera'); if (borra && dx < -110) trash([t], 'Correo en la papelera') };
-  a.onpointerup = fin(true); a.onpointercancel = fin(false);
-  a.onclick = e => { if (movido) { e.preventDefault(); return } if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); abre(t) };
-  li.append(x, a); return li;
+  const v = deslizable && botonVisto([t]), seMueve = desliza(li, a, x.onclick, v && v.onclick);
+  a.onclick = e => { if (seMueve()) { e.preventDefault(); return } if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); abre(t) };
+  li.append(x, ...(v ? [v] : []), a); return li;
 }
 const enGmail = t => esMs(t.cuenta) ? (/^https:\/\//.test(t.web || '') ? t.web : 'https://outlook.live.com/mail/') : 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(t.cuenta) + '#all/' + t.id;
 
@@ -281,13 +339,13 @@ async function move(t, c) {
   const mas = [m[c.n]]; if (!esMs(t.cuenta)) c === BASURA ? old.push('INBOX') : mas.push('INBOX');
   try {
     await etiqueta(t, mas, old); mas.forEach(i => t.labels.add(i)); old.forEach(i => t.labels.delete(i));
-    sabe[norm(t.de)] = c.k; pon('aprendido', sabe); draw(); toast('Movido a ' + c.t + '. Lo próximo de ' + t.nombre + ' irá ahí.');
+    anota(t.de, { g: c.k }); draw(); toast('Movido a ' + c.t + '. Lo próximo de ' + t.nombre + ' irá ahí.');
   } catch (e) { draw(); toast(e.message) }
 }
 async function trash(a, msg) {
-  const done = []; T = T.filter(t => !a.includes(t)); draw();
+  const done = [], eran = new Set(T), hallados = new Set(R); T = T.filter(t => !a.includes(t)); R = R.filter(t => !a.includes(t)); draw();
   const bad = await each(a, async t => { await tira(t); done.push(t) });
-  const vuelve = x => { T = T.concat(x).sort((p, q) => q.fecha - p.fecha); draw() };
+  const vuelve = x => { T = T.concat(x.filter(t => eran.has(t))).sort((p, q) => q.fecha - p.fecha); R = R.concat(x.filter(t => hallados.has(t))); draw() };
   if (bad) vuelve(a.filter(t => !done.includes(t)));
   const undo = async () => { const ok = [], b = await each(done, async t => { await recupera(t); ok.push(t) }); vuelve(ok); if (b) toast(b + ' siguen en la papelera.') };
   toast(bad ? done.length + ' en la papelera; ' + bad + ' han fallado' : msg, done.length ? undo : null); return undo;
@@ -312,13 +370,13 @@ function drawSubs() {
     if (/^https:\/\//.test(r.web || '')) { const w = el('a', 'btn suave', 'Página de baja'); w.href = r.web; w.target = '_blank'; w.rel = 'noopener noreferrer'; box.append(w) }
     b.onclick = () => { readmite(r.de); draw() }; box.append(b); li.append(d, box); return li }));
 }
-const readmite = de => { rej = rej.filter(r => norm(r.de) !== norm(de)); pon('rechazados', rej) };
+const readmite = de => anota(de, { r: 0 });
 async function reject(a) {
   // Una misma lista puede llegar a varias cuentas: se pide la baja en cada una.
   const t = a[0], porCuenta = [...new Map(a.map(x => [x.cuenta, x])).values()];
   let pedidas = 0, visitadas = 0;
   for (const x of porCuenta) if (!enlace(x)) try { const u = await enlaceDentro(x); if (u) x.baja = '<' + u + '>' } catch (e) { console.warn(e) }
-  rej.push({ de: t.de, nombre: t.nombre, web: t.unClic ? '' : enlace(t) }); pon('rechazados', rej);
+  rej.push({ de: t.de, nombre: t.nombre, web: t.unClic ? '' : enlace(t) }); anota(t.de, { r: 1 });
   for (const x of porCuenta) {
     const u = enlace(x); if (!u) continue; const comun = { mode: 'no-cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) };
     try { if (x.unClic) { await fetch(u, { ...comun, method: 'POST', body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }) }); pedidas++ } else { await fetch(u, comun); visitadas++ } } catch (e) { console.warn(e) }
@@ -326,6 +384,37 @@ async function reject(a) {
   const undo = await trash(a, '');
   toast(t.nombre + ': ' + (pedidas ? 'baja solicitada. ' : visitadas ? 'página de baja visitada; puede pedir confirmación. ' : 'no tiene baja automática. ') + 'Sus próximos boletines irán a la papelera.', async () => { readmite(t.de); await undo() });
 }
+
+// ---------- Buscador ----------
+// Primero enseña lo que ya está cargado y luego pregunta a cada cuenta por todo su correo. No guarda nada.
+let espera, turno = 0;
+const llano = x => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function abreBusca(si) {
+  busca = si ? '' : null; R = []; turno++; clearTimeout(espera); $('q').value = ''; $('q').hidden = !si; $('titulo').hidden = si;
+  $('lupa').replaceChildren(icono(si ? 'cierra' : 'lupa')); $('lupa').setAttribute('aria-label', si ? 'Cerrar búsqueda' : 'Buscar'); st('');
+  drawCuentas(); if (si) $('q').focus(); if (si || cuentas.some(viva)) draw(); else load(); if (!si) scrollTo(0, 0);
+}
+function drawBusca() {
+  $('seg').hidden = $('head').hidden = $('rej').hidden = $('nav').hidden = true; $('cual').hidden = !acc; $('cual').textContent = correo(acc) + '  ×';
+  const p = llano(busca).split(/\s+/).filter(Boolean), clave = t => t.cuenta + ' ' + t.id, m = new Map();
+  if (p.length) { R.forEach(t => m.set(clave(t), t)); T.forEach(t => { if (m.has(clave(t)) || p.every(x => llano([t.nombre, t.de, t.asunto, t.para, t.texto].join(' ')).includes(x))) m.set(clave(t), t) }) }
+  const rows = [...m.values()].filter(t => !acc || t.cuenta === acc).sort((a, b) => b.fecha - a.fecha);
+  $('list').replaceChildren(...(rows.length ? rows.map(t => row(t)) : [el('li', 'nada', p.length ? 'Sin resultados' : 'Escribe un remitente, un asunto o una palabra')]));
+}
+async function buscaFuera() {
+  const yo = ++turno, texto = busca.trim(); if (texto.length < 2) { R = []; st(''); draw(); return }
+  const faltan = cuentas.filter(c => !viva(c)).length, hallado = [], donde = cuentas.filter(viva); let mal = 0;
+  if (donde.length) st('Buscando…');
+  await Promise.all(donde.map(async c => { try {
+    if (esMs(c)) hallado.push(...((await graph(c, 'messages?' + new URLSearchParams({ $search: '"' + texto.replace(/["\\]/g, ' ') + '"', $top: '25', $select: CAMPOS }))).value || []).map(m => correoMs(c, m)));
+    else { if (!ids[c]) return; const r = await api(c, 'threads?maxResults=25&q=' + encodeURIComponent(texto)); mal += await each(r.threads || [], async x => { hallado.push(T.find(t => t.cuenta === c && t.id === x.id) || await leeHilo(c, x.id)) }) }
+  } catch (e) { mal++; console.warn(e) } }));
+  if (yo !== turno || busca == null) return;
+  R = hallado; st((faltan ? (faltan === 1 ? 'Falta 1 cuenta' : 'Faltan ' + faltan + ' cuentas') + ' por conectar: de ' + (faltan === 1 ? 'esa' : 'esas') + ' solo sale lo último que se vio. ' : '') + (mal ? 'Algo no se ha podido leer. ' : '')); draw();
+}
+$('lupa').append(icono('lupa')); $('lupa').onclick = () => abreBusca(busca == null);
+$('q').oninput = () => { busca = $('q').value; R = []; turno++; clearTimeout(espera); draw(); espera = setTimeout(buscaFuera, 500) };
+$('q').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(espera); buscaFuera(); $('q').blur() } if (e.key === 'Escape') abreBusca(false) };
 
 // ---------- Arranque ----------
 $('origen').textContent = location.origin; $('vuelta').textContent = vuelta;

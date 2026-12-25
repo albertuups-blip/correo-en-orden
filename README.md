@@ -4,13 +4,14 @@ App web instalable que junta todas tus cuentas de Gmail, Outlook y Hotmail y te 
 
 - **Principal** junta lo importante de todas las cuentas de la última semana. Los recibos y avisos, y lo más antiguo, quedan plegados debajo.
 - Debajo de cada asunto está la dirección a la que se envió, con un color por cuenta. Toca el icono de persona para ver una sola cuenta.
-- En el móvil, desliza un correo a la izquierda para borrarlo. En el PC, usa la papelera que sale al pasar el ratón.
+- En el móvil, desliza un correo a la izquierda para borrarlo. A la derecha lo marcas como **visto**: sale de Principal sin borrarse y queda en **Vistos**; si llega algo nuevo a esa conversación, vuelve. En el PC, los dos botones salen al pasar el ratón.
+- La **lupa** busca a la vez en todo el correo de todas las cuentas conectadas.
 - **Promos** reúne la basura, las ofertas y las suscripciones. En Gmail, la basura se saca de la bandeja de entrada, pero no se borra hasta que tú lo digas; si mueves un correo a otro grupo, vuelve a la bandeja.
 - **Borrar los…** y **Rechazar** funcionan con un toque, y tienes 10 segundos para deshacerlo.
 - **Rechazar** pide la baja, manda los boletines a la papelera y descarta los siguientes cada vez que abres la app.
 - Los correos se leen dentro de la app, sin scripts y con las imágenes remotas bloqueadas hasta que pulses **Mostrar imágenes**. Al abrir uno se marca como leído.
 - Los grupos son etiquetas en Gmail y categorías en Outlook, así que también los ves allí.
-- Si cambias un correo de grupo (al abrirlo), la app recuerda ese remitente en ese dispositivo.
+- Si cambias un correo de grupo (al abrirlo), la app recuerda ese remitente. Eso y lo que rechazas se guarda en tu propio Gmail como etiquetas ocultas dentro de «Correo en orden», para que valga en todos tus dispositivos. No las borres.
 - No hay servidor: el navegador habla directamente con Google y Microsoft. Para abrir al instante, la app guarda en tu dispositivo remitentes, asuntos y fechas de lo último que viste; nunca el contenido.
 - La app no responde ni envía correos.
 
@@ -58,7 +59,7 @@ Una cuenta de un centro de estudios o empresa puede necesitar el permiso de su a
 
 - Google da acceso durante una hora y Microsoft durante 24. Al cerrar la app también se borra el acceso: al volver, toca **Conectar las cuentas**. Si Google quiere confirmar alguna, tendrás que tocarla aparte.
 - Clasifica al abrirla o al pulsar Actualizar, no en segundo plano.
-- Los rechazados y lo aprendido se guardan en cada dispositivo por separado.
+- Si solo usas Outlook, los rechazados y lo aprendido se quedan en cada dispositivo.
 - Algunas webs de baja piden confirmar. En ese caso tienes el enlace en **Rechazadas**; mientras tanto, la app descarta sus boletines. No puede comprobar si el remitente ha tramitado la baja.
 - Lee hasta unos 300 correos por cuenta.
 - Clasifica con las reglas de `reglas.js`, sin IA. Puedes editarlas. Los colores están al principio de `estilo.css`.
