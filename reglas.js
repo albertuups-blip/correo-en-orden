@@ -27,7 +27,7 @@
     const viejo = ahora - new Date(c.fecha).getTime() > 864e5;
     if (/cesur/i.test(de) || CURSO.test(todo)) return 'cur';
     if (TRABAJO_REMITENTE.test(de) || TRABAJO.test(asunto)) return 'tra';
-    if (CODIGO.test(todo) && viejo) return 'bor';
+    if (CODIGO.test(todo)) return viejo ? 'bor' : 'imp'; // un código recién llegado sí importa
     if (/nuevo mensaje del vendedor/i.test(asunto)) return 'imp';
     if (RUIDO.test(todo)) return 'bor';
     if (DESEADOS.test(todo)) return 'ofe';
@@ -38,6 +38,17 @@
     return publi ? 'bor' : 'imp';
   }
 
-  global.clasificar = clasificar; global.esBoletin = esBoletin;
-  if (typeof module !== 'undefined') module.exports = { clasificar, esBoletin };
+  // Dentro de lo importante, lo que solo informa (recibos, entregas, condiciones) va a «Avisos y recibos».
+  const ATENCION = /(acci[oó]n necesaria|para ser recogido|error en el pago|pago (rechazado|fallido|pendiente)|no ha podido ser entregado|incidente de seguridad|security update|alerta de seguridad|se ha recuperado|contrase[nñ]a|password|se ha modificado|lo que debe hacer|act[uú]a ahora|caduca|vence|[uú]ltimo aviso|requiere|third-party|nuevo mensaje|recordatorio|reserva|\bcita\b|vuelo|embarque)/i;
+  const AVISO = /(ticket digital|\d+[.,]\d{2} ?€$|recibo|receipt|gracias por (tu )?compra|has compartido algunos datos|condiciones (del|de)|terms of service|pol[ií]tica de privacidad|documentos legales|extracto|se ha procesado|est[aá] en camino|delivered|entregad[oa]|se ha enviado|factura|pedido|notificaci[oó]n de entrega|€ eur|ajustes de privacidad|tu viaje del|revisa la configuraci[oó]n|bienvenid|perfil ya puede|plan de paga|desistimiento|llegar[aá] hoy|programado para)/i;
+  const esAviso = c => !ATENCION.test(c.asunto || '') && (AVISO.test(c.asunto || '') || /^ticket_digital@/i.test(c.de || ''));
+
+  // Código para iniciar sesión: devuelve el número si se ve en el resumen, '' si no, y null si no es un correo de código.
+  function codigo(c) {
+    const todo = (c.asunto || '') + ' ' + (c.texto || ''); if (!CODIGO.test(todo)) return null;
+    return (todo.match(/(?<![\w.,/-])\d{4,8}(?![\w/-]|[.,]\d)/g) || []).find(n => !/^(19|20)\d\d$/.test(n)) || '';
+  }
+
+  global.codigo = codigo; global.clasificar = clasificar; global.esAviso = esAviso; global.esBoletin = esBoletin;
+  if (typeof module !== 'undefined') module.exports = { clasificar, esBoletin, esAviso, codigo };
 })(typeof window !== 'undefined' ? window : globalThis);

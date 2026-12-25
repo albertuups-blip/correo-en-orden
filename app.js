@@ -7,10 +7,12 @@ const C = [
   { k: 'cur', n: '1 Curso', t: 'Curso', d: 'Todo lo de clase.' },
   { k: 'tra', n: '2 Trabajo', t: 'Trabajo', d: 'Empresas, ofertas de empleo, contratos y nóminas.' },
   { k: 'ofe', n: '4 Ofertas reales', t: 'Ofertas', d: 'Descuentos con cifra concreta o de tu lista de deseados.' },
-  { k: 'bor', n: '5 Se puede borrar', t: 'Borrable', d: 'Un toque y va todo a la papelera, donde se guarda un tiempo por si te arrepientes.' },
+  { k: 'bor', n: '5 Se puede borrar', t: 'Basura', d: 'Publicidad y ruido. La app lo saca sola de tu bandeja de entrada y no te avisa. Con un toque va todo a la papelera.' },
   { k: 'sub', n: '6 Suscripciones', t: 'Suscripciones', d: 'Un toque: se pide la baja, sus boletines van a la papelera y los siguientes se descartan cada vez que abras la app. Los recibos y avisos de cuenta no se tocan.' }];
 const SUB = C[5], MAIN = C.slice(0, 5);
-const TODO = { k: 'todo', t: 'Todos', d: 'Todas tus cuentas juntas, lo más reciente primero.' }, TABS = [TODO, ...C];
+// Pestañas de abajo. «Principal» es lo que importa; la publicidad queda apartada en «Promos».
+const TABS = [{ k: 'pri', t: 'Principal' }, C[1], C[2], { k: 'pro', t: 'Promos' }], PROMOS = [C[4], C[3], SUB], BASURA = C[4];
+const enTab = (t, k) => { const g = group(t)?.k || 'imp'; return k === 'pri' ? ['imp', 'cur', 'tra'].includes(g) : k === 'pro' ? g === 'ofe' || g === 'bor' : has(t, C.find(c => c.k === k)) };
 
 // ---------- Datos guardados en este dispositivo (nunca correos) ----------
 const lee = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
@@ -24,13 +26,13 @@ const guardaLlaves = () => { try { sessionStorage.setItem('llaves', JSON.stringi
 const viva = c => llaves[c] && (esMs(c) ? llaves[c].hasta : llaves[c].fin) > Date.now() + 6e4;
 const caducada = c => Error('La sesión de ' + correo(c) + ' ha caducado. Vuelve a conectarla.');
 
-let cat = 'todo', acc = '', T = [], ids = {}, undoFn, tm;
+let cat = 'pri', abierto = {}, acc = '', T = [], ids = {}, undoFn, tm;
 const st = t => $('st').textContent = t;
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e };
 const each = async (a, f, n = 4) => { let i = 0, bad = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < a.length) { const x = a[i++]; try { await f(x) } catch (e) { bad++; console.warn(e) } } })); return bad };
 const norm = a => { const [l, d = ''] = String(a).toLowerCase().split('@'); return l.replace(/\./g, '') + '@' + d };
 const plano = h => new DOMParser().parseFromString(h || '', 'text/html').documentElement.textContent;
-const has = (t, c) => c === TODO || t.labels.has(ids[t.cuenta]?.[c.n]);
+const has = (t, c) => t.labels.has(ids[t.cuenta]?.[c.n]);
 const group = t => MAIN.find(c => has(t, c));
 const when = d => { const f = new Date(d); return isNaN(f) ? '' : f.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) };
 
@@ -79,7 +81,7 @@ async function leeCuenta(c) {
   for (const g of C) if (!m[g.n]) m[g.n] = (await api(c, 'labels', { name: g.n })).id;
   ids[c] = m;
   let lista = [], tok = '';
-  do { const r = await api(c, 'threads?maxResults=100&q=' + encodeURIComponent('in:inbox newer_than:30d') + (tok ? '&pageToken=' + tok : '')); lista.push(...(r.threads || [])); tok = r.nextPageToken || '' } while (tok && lista.length < 300);
+  do { const r = await api(c, 'threads?maxResults=100&q=' + encodeURIComponent('{in:inbox label:5-se-puede-borrar} newer_than:30d') + (tok ? '&pageToken=' + tok : '')); lista.push(...(r.threads || [])); tok = r.nextPageToken || '' } while (tok && lista.length < 300);
   const out = [], q = ['From', 'To', 'Cc', 'X-Forwarded-For', 'Subject', 'List-Unsubscribe', 'List-Unsubscribe-Post'].map(h => 'metadataHeaders=' + h).join('&');
   const mal = await each(lista, async x => {
     const h = await api(c, 'threads/' + x.id + '?format=metadata&' + q), ms = h.messages.filter(y => !(y.labelIds || []).includes('SENT')), u = ms.at(-1) || h.messages.at(-1);
@@ -91,26 +93,37 @@ async function leeCuenta(c) {
   return { out, mal, mas: !!tok };
 }
 
+// Lo último que se vio, para enseñarlo al abrir. Solo remitente, asunto y fecha; nunca el contenido.
+function guardaUltimo() { pon('ultimo', { hora: Date.now(), ids, T: T.slice(0, 200).map(t => [t.id, t.cuenta, t.de, t.nombre, t.para, t.asunto.slice(0, 140), t.fecha, [...t.labels], t.web || '']) }) }
+function recuerda() {
+  const u = lee('ultimo', null); if (!u) return []; ids = u.ids || {};
+  return u.T.filter(x => cuentas.includes(x[1])).map(([id, cuenta, de, nombre, para, asunto, fecha, labels, web]) => ({ id, cuenta, de, nombre, para, asunto, fecha, web, texto: '', baja: '', labels: new Set(labels) }));
+}
 async function load() {
   drawCuentas();
   const activas = cuentas.filter(viva);
+  if (!activas.length && cuentas.length && T.length) { const h = new Date(lee('ultimo', {}).hora); $('nav').hidden = false; st('Visto por última vez ' + when(h) + ' a las ' + h.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) + '. Conecta para ver lo nuevo.'); draw(); return }
   if (!activas.length) { T = []; st(cuentas.length ? 'Toca una cuenta para conectarla.' : cid || mid ? 'Añade tu primera cuenta.' : ''); $('list').replaceChildren(); $('head').hidden = $('rej').hidden = $('nav').hidden = $('seg').hidden = true; $('titulo').textContent = 'Correo'; return }
   $('head').hidden = $('nav').hidden = false; $('reload').disabled = true; $('reload').classList.add('gira'); st('Leyendo ' + (activas.length === 1 ? 'tu correo' : activas.length + ' cuentas') + '…');
   const fallos = [], todo = []; let mal = 0;
-  for (const c of activas) try { const r = await leeCuenta(c); todo.push(...r.out); mal += r.mal } catch (e) { fallos.push(e.message) }
+  const antes = T;
+  await Promise.all(activas.map(async c => { try { const r = await leeCuenta(c); todo.push(...r.out); mal += r.mal } catch (e) { fallos.push(e.message); todo.push(...antes.filter(t => t.cuenta === c)) } }));
+  todo.push(...antes.filter(t => cuentas.includes(t.cuenta) && !activas.includes(t.cuenta))); // las que faltan por conectar, como estaban
   T = todo.sort((a, b) => b.fecha - a.fecha);
   // Clasifica lo que aún no tiene grupo
-  mal += await each(T.filter(t => !group(t)), async t => {
+  mal += await each(T.filter(t => !group(t) && viva(t.cuenta)), async t => {
     const g = MAIN.find(c => c.k === (sabe[norm(t.de)] || clasificar(t))), l = [ids[t.cuenta][g.n]];
     if (esBoletin(t, g.k)) l.push(ids[t.cuenta][SUB.n]);
     await etiqueta(t, l); l.forEach(x => t.labels.add(x));
   });
+  // Saca la basura de la bandeja de entrada de Gmail (no la borra: sigue en su etiqueta)
+  mal += await each(T.filter(t => !esMs(t.cuenta) && viva(t.cuenta) && has(t, BASURA) && t.labels.has('INBOX')), async t => { await etiqueta(t, [], ['INBOX']); t.labels.delete('INBOX') });
   // Descarta los boletines de remitentes rechazados
-  const fuera = T.filter(t => descartable(t) && rej.some(r => norm(r.de) === norm(t.de)));
+  const fuera = T.filter(t => viva(t.cuenta) && descartable(t) && rej.some(r => norm(r.de) === norm(t.de)));
   const idos = new Set(); mal += await each(fuera, async t => { await tira(t); idos.add(t) });
   T = T.filter(t => !idos.has(t));
   st((fallos.length ? fallos.join(' ') + ' ' : '') + (T.length ? '' : 'No hay correos en los últimos 30 días.') + (idos.size ? idos.size + ' rechazados a la papelera. ' : '') + (mal ? mal + ' no se han podido procesar.' : ''));
-  $('reload').disabled = false; $('reload').classList.remove('gira'); drawCuentas(); draw();
+  $('reload').disabled = false; $('reload').classList.remove('gira'); drawCuentas(); draw(); guardaUltimo();
 }
 const descartable = t => has(t, SUB) && !MAIN.slice(0, 3).some(c => has(t, c));
 
@@ -127,7 +140,11 @@ function drawCuentas() {
   const boton = (texto, clase, f) => { const x = el('button', clase, texto); x.onclick = f; return x };
   const mas = () => [boton('Añadir Gmail', 'suave', () => { $('hoja').close(); cid ? conecta() : abreAjustes() }), boton('Añadir Outlook', 'suave', () => { $('hoja').close(); mid ? conectaMs() : abreAjustes() })];
   // En la pantalla principal solo sale lo que hace falta hacer ahora
-  $('cuentas').replaceChildren(...(!listo ? [] : cuentas.length ? cuentas.filter(c => !viva(c)).map(c => boton('Conectar ' + correo(c), 'suave', () => conectar(c))) : mas()));
+  $('cuentas').replaceChildren(...(!listo ? [] : cuentas.length ? porConectar() : mas()));
+  function porConectar() {
+    const m = cuentas.filter(c => !viva(c)), juntas = m.filter(c => !esMs(c) && !aMano.includes(c)), sueltas = juntas.length > 1 ? m.filter(c => !juntas.includes(c)) : m;
+    return [...(juntas.length > 1 ? [boton('Conectar las ' + juntas.length + ' cuentas', 'lleno', () => conectaTodas(juntas))] : []), ...sueltas.map(c => boton('Conectar ' + correo(c), 'suave', () => conectar(c)))];
+  }
   const fila = (texto, n, on, f, c) => { const x = el('button', 'fila'); x.append(...(c ? [punto(c)] : []), el('span', '', texto), el('b', '', n)); x.setAttribute('aria-pressed', on); x.onclick = f; return x };
   const filtra = c => () => { acc = c; $('hoja').close(); drawCuentas(); draw() };
   $('hcuentas').replaceChildren(...(cuentas.filter(viva).length > 1 ? [fila('Todas las cuentas', T.length, !acc, filtra(''))] : []),
@@ -138,24 +155,55 @@ function drawCuentas() {
 function quita(b, c) {
   if (!b.dataset.ok) { b.dataset.ok = 1; b.className = 'rojo'; b.textContent = 'Confirmar: quitar ' + correo(c); setTimeout(() => { if (b.isConnected) drawCuentas() }, 4000); return }
   if (llaves[c] && !esMs(c)) window.google?.accounts?.oauth2?.revoke(llaves[c].token, () => {});
-  delete llaves[c]; guardaLlaves(); cuentas = cuentas.filter(x => x !== c); pon('cuentas', cuentas); if (acc === c) acc = ''; load();
+  delete llaves[c]; guardaLlaves(); cuentas = cuentas.filter(x => x !== c); pon('cuentas', cuentas); if (acc === c) acc = ''; T = T.filter(t => t.cuenta !== c); guardaUltimo(); load();
 }
 const IC = {
-  todo: 'M4 5h16v14H4zM4 14h5l1 2h4l1-2h5', imp: 'M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z', cur: 'M2.5 9L12 5l9.5 4L12 13zM6.5 11v5c3 2.3 8 2.3 11 0v-5', tra: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16', ofe: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5v.01', bor: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13' };
+  pri: 'M4 5h16v14H4zM4 14h5l1 2h4l1-2h5', cur: 'M2.5 9L12 5l9.5 4L12 13zM6.5 11v5c3 2.3 8 2.3 11 0v-5', tra: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16', pro: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5v.01', bor: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13' };
 const icono = k => { const v = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); v.setAttribute('viewBox', '0 0 24 24'); v.setAttribute('aria-hidden', 'true'); p.setAttribute('d', IC[k]); v.append(p); return v };
+const boton = (texto, activo, f) => { const b = el('button', '', texto); b.setAttribute('aria-pressed', activo); b.onclick = f; return b };
+// Grupo plegado: solo se ve el título y cuántos hay
+function pliegue(titulo, filas) {
+  if (!filas.length) return [];
+  const li = el('li', 'pliegue'), b = el('button', '', titulo), on = !!abierto[titulo]; b.append(el('b', '', filas.length)); b.setAttribute('aria-expanded', on); b.onclick = () => { abierto[titulo] = !on; draw() }; li.append(b);
+  return [li, ...(on ? agrupa(filas) : [])];
+}
+// Tres o más correos del mismo remitente se juntan en una línea con el más reciente
+function agrupa(filas) {
+  const m = new Map(); filas.forEach(t => { const k = t.cuenta + ' ' + norm(t.de); m.has(k) ? m.get(k).push(t) : m.set(k, [t]) });
+  return [...m].flatMap(([k, a]) => {
+    if (a.length < 3) return a.map(t => [t]); return [[a[0], k, a]];
+  }).sort((x, y) => y[0].fecha - x[0].fecha).flatMap(([t, k, a]) => {
+    if (!a) return [row(t)];
+    const li = el('li', 'grupo' + (a.some(x => x.labels.has('UNREAD')) ? ' nuevo' : '')), b = el('button'), w = el('div', 'w'), p = el('div', 'para'), on = !!abierto[k];
+    w.append(el('span', 'q', t.nombre + ' · ' + a.length + ' correos'), el('span', 'f', when(t.fecha))); p.append(punto(t.cuenta), el('span', '', t.para)); b.append(w, el('div', 's', t.asunto || '(sin asunto)'), p);
+    b.setAttribute('aria-expanded', on); b.onclick = () => { abierto[k] = !on; draw() }; li.append(b); return [li, ...(on ? a.map(x => { const f = row(x); f.classList.add('dentro-grupo'); return f }) : [])];
+  });
+}
+// Código de inicio de sesión de la última hora, bien grande
+function tarjeta(t) {
+  const li = el('li', 'codigo'), n = codigo(t), d = el('button', 'cabeza'), min = Math.max(1, Math.round((Date.now() - t.fecha) / 6e4));
+  d.append(el('span', '', t.nombre + ' · hace ' + min + ' min'), el('b', '', n || t.asunto)); d.onclick = () => abre(t); li.append(d);
+  if (n) { const b = el('button', 'lleno', 'Copiar'); b.onclick = () => navigator.clipboard.writeText(n).then(() => toast('Código copiado'), () => toast('No se ha podido copiar.')); li.append(b) }
+  return li;
+}
 function draw() {
-  const V = vis(), c = TABS.find(x => x.k === cat), rows = V.filter(t => has(t, c)), limpia = cat === 'bor' || cat === 'sub', e = $('empty'), S = senders().length;
-  $('titulo').textContent = limpia ? 'Limpiar' : c.t; $('cual').hidden = !acc; $('cual').textContent = correo(acc) + '  ×';
-  // «Limpiar» reúne lo borrable y las suscripciones
-  $('nav').replaceChildren(...TABS.filter(x => x !== SUB).map(x => {
-    const b = el('button'), n = V.filter(t => has(t, x) && t.labels.has('UNREAD')).length; b.append(icono(x.k), el('span', '', x.k === 'bor' ? 'Limpiar' : x.t));
-    if (n && x.k !== 'todo' && x.k !== 'bor') b.append(el('b', '', n > 99 ? '99+' : n)); b.setAttribute('aria-pressed', x.k === cat || (x.k === 'bor' && limpia)); b.onclick = () => { cat = x.k; draw(); scrollTo(0, 0) }; return b;
+  const V = vis(), promos = PROMOS.some(c => c.k === cat), e = $('empty');
+  $('titulo').textContent = promos ? 'Promos' : TABS.find(x => x.k === cat).t; $('cual').hidden = !acc; $('cual').textContent = correo(acc) + '  ×';
+  const actuales = t => t.fecha > Date.now() - 7 * 864e5, esCodigo = t => codigo(t) !== null, fresco = t => esCodigo(t) && t.fecha > Date.now() - 36e5;
+  const importa = V.filter(t => enTab(t, 'pri') && !esAviso(t) && !esCodigo(t)), nuevos = importa.filter(actuales), hoy = new Date().setHours(0, 0, 0, 0);
+  $('nav').replaceChildren(...TABS.map(x => {
+    const on = x.k === cat || (x.k === 'pro' && promos), b = boton('', on, () => { cat = x.k === 'pro' ? 'bor' : x.k; draw(); scrollTo(0, 0) }), n = (x.k === 'pri' ? nuevos : V.filter(t => x.k !== 'pro' && enTab(t, x.k))).filter(t => t.labels.has('UNREAD')).length;
+    b.append(icono(x.k), el('span', '', x.t)); if (n) b.append(el('b', '', n > 99 ? '99+' : n)); return b;
   }));
-  $('seg').hidden = !limpia;
-  $('seg').replaceChildren(...[C[4], SUB].map(x => { const b = el('button', '', x.t + ' ' + (x === SUB ? S : V.filter(t => has(t, x)).length)); b.setAttribute('aria-pressed', x.k === cat); b.onclick = () => { cat = x.k; draw() }; return b }));
-  $('desc').hidden = !limpia; $('desc').textContent = c.d; e.hidden = cat !== 'bor' || !rows.length; e.textContent = rows.length === 1 ? 'Borrar 1 correo' : 'Borrar los ' + rows.length; $('head').hidden = !limpia;
-  $('rej').hidden = cat !== 'sub' || !rej.length;
-  if (cat === 'sub') drawSubs(); else $('list').replaceChildren(...(rows.length ? rows.map(row) : [el('li', 'nada', 'Nada por aquí')]));
+  $('seg').hidden = $('head').hidden = $('desc').hidden = !promos; e.hidden = true; $('rej').hidden = cat !== 'sub' || !rej.length;
+  if (promos) {
+    const c = PROMOS.find(x => x.k === cat), rows = V.filter(t => has(t, c));
+    $('seg').replaceChildren(...PROMOS.map(x => boton((x === SUB ? 'Bajas' : x.t) + ' ' + (x === SUB ? senders().length : V.filter(t => has(t, x)).length), x.k === cat, () => { cat = x.k; draw() })));
+    $('desc').textContent = c.d; e.hidden = cat !== 'bor' || !rows.length; e.textContent = rows.length === 1 ? 'Borrar 1 correo' : 'Borrar los ' + rows.length;
+    if (cat === 'sub') drawSubs(); else $('list').replaceChildren(...(rows.length ? rows.map(row) : [el('li', 'nada', 'Nada por aquí')]));
+  } else if (cat === 'pri') {
+    $('list').replaceChildren(...V.filter(fresco).map(tarjeta), ...(nuevos.length ? agrupa(nuevos) : [el('li', 'nada', 'Todo al día')]), ...pliegue('Avisos y recibos', V.filter(t => enTab(t, 'pri') && (esAviso(t) || (esCodigo(t) && !fresco(t))))), ...pliegue('Apartados hoy', V.filter(t => has(t, BASURA) && t.fecha >= hoy)), ...pliegue('Más de una semana', importa.filter(t => !actuales(t))));
+  } else { const rows = V.filter(t => enTab(t, cat)); $('list').replaceChildren(...(rows.length ? rows.map(row) : [el('li', 'nada', 'Nada por aquí')])) }
 }
 function row(t) {
   const li = el('li', t.labels.has('UNREAD') ? 'nuevo' : ''), a = el('a', 'm'), w = el('div', 'w'), p = el('div', 'para'), x = el('button', 'x');
@@ -230,8 +278,9 @@ addEventListener('popstate', () => { if ($('lector').open) $('lector').close() }
 async function move(t, c) {
   const m = ids[t.cuenta], old = MAIN.filter(x => x !== c && has(t, x)).map(x => m[x.n]);
   if (MAIN.indexOf(c) < 3 && has(t, SUB)) old.push(m[SUB.n]);
+  const mas = [m[c.n]]; if (!esMs(t.cuenta)) c === BASURA ? old.push('INBOX') : mas.push('INBOX');
   try {
-    await etiqueta(t, [m[c.n]], old); t.labels.add(m[c.n]); old.forEach(i => t.labels.delete(i));
+    await etiqueta(t, mas, old); mas.forEach(i => t.labels.add(i)); old.forEach(i => t.labels.delete(i));
     sabe[norm(t.de)] = c.k; pon('aprendido', sabe); draw(); toast('Movido a ' + c.t + '. Lo próximo de ' + t.nombre + ' irá ahí.');
   } catch (e) { draw(); toast(e.message) }
 }
@@ -290,4 +339,5 @@ $('hoja').onclick = e => { if (e.target === $('hoja')) $('hoja').close() };
 let inst; addEventListener('beforeinstallprompt', e => { e.preventDefault(); inst = e; $('instalar').hidden = false });
 $('instalar').onclick = () => { inst?.prompt(); $('instalar').hidden = true };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
-vuelveGoogle().then(vuelveMs).then(() => load(), e => load().then(() => toast(e.message)));
+T = recuerda(); if (T.length) draw();
+vuelveGoogle().then(sigue => sigue || vuelveMs().then(() => load())).then(() => {}, e => load().then(() => toast(e.message)));

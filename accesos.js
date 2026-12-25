@@ -59,6 +59,7 @@ async function graph(c, ruta, metodo = 'GET', cuerpo, intento = 0) {
 }
 // ---------- Entrar con Google ----------
 // En iPhone y iPad las ventanas emergentes fallan en las apps instaladas: ahí se entra en la misma pantalla.
+let aMano = []; try { aMano = JSON.parse(sessionStorage.getItem('aMano')) || [] } catch {}
 const enIphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 async function entraGoogle(r) {
   if (!String(r.scope || '').split(' ').includes(PERMISO)) throw Error('Marca la casilla de Gmail al dar permiso; sin ella la app no puede leer el correo.');
@@ -67,13 +68,22 @@ async function entraGoogle(r) {
   const email = (await p.json()).emailAddress;
   llaves[email] = { token: r.access_token, fin: Date.now() + r.expires_in * 1000 }; guardaLlaves();
   if (!cuentas.includes(email)) { cuentas.push(email); pon('cuentas', cuentas) }
+  aMano = aMano.filter(x => x !== email); sessionStorage.setItem('aMano', JSON.stringify(aMano));
+}
+function vaGoogle(extra) {
+  const estado = b64url(crypto.getRandomValues(new Uint8Array(16))); pon('estadoGoogle', estado);
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: cid, redirect_uri: vuelta, response_type: 'token', scope: PERMISO, state: estado, ...extra }));
+}
+// Reconecta varias cuentas seguidas sin preguntar. Las que Google quiera confirmar quedan para tocarlas a mano.
+function conectaTodas(lista) { pon('cola', { quedan: lista, hasta: Date.now() + 12e4 }); siguiente() }
+function siguiente() {
+  const c = lee('cola', null); if (!c) return false;
+  if (!c.quedan.length || c.hasta < Date.now()) { pon('cola', null); return false }
+  const quien = c.quedan.shift(); pon('cola', { ...c, ahora: quien }); vaGoogle({ login_hint: quien, prompt: 'none' }); return true;
 }
 function conecta(quien) {
-  if (enIphone) {
-    const estado = b64url(crypto.getRandomValues(new Uint8Array(16))); pon('estadoGoogle', estado);
-    location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: cid, redirect_uri: vuelta, response_type: 'token', scope: PERMISO, state: estado, ...(quien ? { login_hint: quien } : { prompt: 'select_account' }) }));
-    return;
-  }
+  pon('cola', null);
+  if (enIphone) { vaGoogle(quien ? { login_hint: quien } : { prompt: 'select_account' }); return }
   if (!window.google?.accounts?.oauth2) { toast('No se ha cargado el acceso de Google. Revisa la conexión o el bloqueador de anuncios.'); return }
   google.accounts.oauth2.initTokenClient({
     client_id: cid, scope: PERMISO,
@@ -88,7 +98,13 @@ function conecta(quien) {
 async function vuelveGoogle() {
   const h = new URLSearchParams(location.hash.slice(1)); if (!h.has('state')) return;
   const estado = lee('estadoGoogle', ''); history.replaceState(null, '', vuelta); pon('estadoGoogle', '');
-  if (!estado || estado !== h.get('state')) throw Error('El acceso de Google no se ha completado. Prueba otra vez.');
+  const cola = lee('cola', null);
+  if (!estado || estado !== h.get('state')) { pon('cola', null); throw Error('El acceso de Google no se ha completado. Prueba otra vez.') }
+  if (cola) {
+    try { if (!h.get('access_token')) throw Error(h.get('error')); await entraGoogle({ access_token: h.get('access_token'), expires_in: +h.get('expires_in') || 3600, scope: h.get('scope') }) }
+    catch (e) { console.warn(e); aMano.push(cola.ahora); sessionStorage.setItem('aMano', JSON.stringify(aMano)) }
+    return siguiente();
+  }
   if (!h.get('access_token')) throw Error('Google no ha dado acceso: ' + (h.get('error') || 'cancelado'));
   await entraGoogle({ access_token: h.get('access_token'), expires_in: +h.get('expires_in') || 3600, scope: h.get('scope') });
 }
