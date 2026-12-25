@@ -29,7 +29,7 @@ En [Google Cloud Console](https://console.cloud.google.com/):
 2. En **APIs y servicios → Biblioteca**, activa **Gmail API**.
 3. En **Google Auth Platform**, rellena el nombre de la app y tu correo, y elige público **Externo**.
 4. En **Público (Audience)**, déjala en modo de prueba y añade como **usuarios de prueba** todas tus cuentas de Gmail.
-5. En **Clientes → Crear cliente → Aplicación web**, añade como **origen de JavaScript autorizado** `https://TU-USUARIO.github.io` (sin nada detrás).
+5. En **Clientes → Crear cliente → Aplicación web**, añade como **origen de JavaScript autorizado** `https://TU-USUARIO.github.io` (sin nada detrás). Para que funcione en iPhone, añade también como **URI de redireccionamiento autorizado** `https://TU-USUARIO.github.io/correo-en-orden/`, con la barra final.
 6. Copia el **ID de cliente**. El secreto no hace falta: no lo subas ni lo pegues en ningún sitio.
 
 ## 3. Acceso de Microsoft, para Outlook y Hotmail (una vez)

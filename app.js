@@ -290,4 +290,4 @@ $('hoja').onclick = e => { if (e.target === $('hoja')) $('hoja').close() };
 let inst; addEventListener('beforeinstallprompt', e => { e.preventDefault(); inst = e; $('instalar').hidden = false });
 $('instalar').onclick = () => { inst?.prompt(); $('instalar').hidden = true };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
-vuelveMs().then(() => load(), e => load().then(() => toast(e.message)));
+vuelveGoogle().then(vuelveMs).then(() => load(), e => load().then(() => toast(e.message)));

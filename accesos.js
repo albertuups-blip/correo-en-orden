@@ -57,22 +57,38 @@ async function graph(c, ruta, metodo = 'GET', cuerpo, intento = 0) {
   if (r.status === 401) { delete llaves[c]; guardaLlaves(); drawCuentas(); throw caducada(c) }
   throw Error('Outlook ha respondido con un error (' + r.status + ').');
 }
+// ---------- Entrar con Google ----------
+// En iPhone y iPad las ventanas emergentes fallan en las apps instaladas: ahí se entra en la misma pantalla.
+const enIphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+async function entraGoogle(r) {
+  if (!String(r.scope || '').split(' ').includes(PERMISO)) throw Error('Marca la casilla de Gmail al dar permiso; sin ella la app no puede leer el correo.');
+  const p = await fetch(API + 'profile', { headers: { Authorization: 'Bearer ' + r.access_token } });
+  if (!p.ok) throw Error(p.status === 403 ? 'Falta activar la Gmail API en tu proyecto de Google Cloud.' : 'No se ha podido leer la cuenta.');
+  const email = (await p.json()).emailAddress;
+  llaves[email] = { token: r.access_token, fin: Date.now() + r.expires_in * 1000 }; guardaLlaves();
+  if (!cuentas.includes(email)) { cuentas.push(email); pon('cuentas', cuentas) }
+}
 function conecta(quien) {
+  if (enIphone) {
+    const estado = b64url(crypto.getRandomValues(new Uint8Array(16))); pon('estadoGoogle', estado);
+    location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: cid, redirect_uri: vuelta, response_type: 'token', scope: PERMISO, state: estado, ...(quien ? { login_hint: quien } : { prompt: 'select_account' }) }));
+    return;
+  }
   if (!window.google?.accounts?.oauth2) { toast('No se ha cargado el acceso de Google. Revisa la conexión o el bloqueador de anuncios.'); return }
   google.accounts.oauth2.initTokenClient({
     client_id: cid, scope: PERMISO,
     callback: async r => {
       if (r.error) { toast('Google no ha dado acceso: ' + r.error); return }
-      if (!google.accounts.oauth2.hasGrantedAllScopes(r, PERMISO)) { toast('Marca la casilla de Gmail al dar permiso; sin ella la app no puede leer el correo.'); return }
-      try {
-        const p = await fetch(API + 'profile', { headers: { Authorization: 'Bearer ' + r.access_token } });
-        if (!p.ok) throw Error(p.status === 403 ? 'Falta activar la Gmail API en tu proyecto de Google Cloud.' : 'No se ha podido leer la cuenta.');
-        const email = (await p.json()).emailAddress;
-        llaves[email] = { token: r.access_token, fin: Date.now() + r.expires_in * 1000 }; guardaLlaves();
-        if (!cuentas.includes(email)) { cuentas.push(email); pon('cuentas', cuentas) }
-        await load();
-      } catch (e) { toast(e.message) }
+      try { await entraGoogle(r); await load() } catch (e) { toast(e.message) }
     },
     error_callback: e => { if (e.type !== 'popup_closed') toast('No se ha abierto la ventana de Google. Permite las ventanas emergentes.') }
   }).requestAccessToken(quien ? { login_hint: quien, prompt: '' } : { prompt: 'select_account' });
+}
+// Al volver de Google en iPhone, la llave llega en la parte # de la dirección y se borra de ahí enseguida.
+async function vuelveGoogle() {
+  const h = new URLSearchParams(location.hash.slice(1)); if (!h.has('state')) return;
+  const estado = lee('estadoGoogle', ''); history.replaceState(null, '', vuelta); pon('estadoGoogle', '');
+  if (!estado || estado !== h.get('state')) throw Error('El acceso de Google no se ha completado. Prueba otra vez.');
+  if (!h.get('access_token')) throw Error('Google no ha dado acceso: ' + (h.get('error') || 'cancelado'));
+  await entraGoogle({ access_token: h.get('access_token'), expires_in: +h.get('expires_in') || 3600, scope: h.get('scope') });
 }
