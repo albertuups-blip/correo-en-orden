@@ -12,6 +12,8 @@
 <link rel="stylesheet" href="estilo.css">
 </head><body><main>
 <header><h1 id="titulo">Correo</h1><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar en todas las cuentas" aria-label="Buscar en todas las cuentas" hidden><button id="cual" class="suave" hidden></button>
+  <button id="todo" class="suave" hidden></button>
+  <button id="elige" class="ico" aria-label="Seleccionar" hidden></button>
   <button id="lupa" class="ico" aria-label="Buscar" hidden></button>
   <button id="reload" class="ico" aria-label="Actualizar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v4.5h-4.5"/></svg></button>
   <button id="perfil" class="ico" aria-label="Cuentas y ajustes" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5"/></svg></button></header>
@@ -32,6 +34,7 @@
 <ul id="list"></ul>
 <section id="rej" hidden><h2>Rechazadas</h2><ul id="rejl"></ul></section>
 </main>
+<div id="borrasel" hidden><button class="lleno" id="bsel"></button></div>
 <nav id="nav" aria-label="Grupos" hidden></nav>
 <dialog id="hoja" aria-label="Cuentas y ajustes"><div class="dentro">
   <h2>Cuentas</h2><div id="hcuentas"></div><div id="hmas"></div>

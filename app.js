@@ -28,6 +28,7 @@ const guardaLlaves = () => { try { sessionStorage.setItem('llaves', JSON.stringi
 const viva = c => llaves[c] && (esMs(c) ? llaves[c].hasta : llaves[c].fin) > Date.now() + 6e4;
 const caducada = c => Error('La sesión de ' + correo(c) + ' ha caducado. Vuelve a conectarla.');
 
+let sel = null, enPantalla = [], recien = false; // selección abierta (clave → correo) y correos que se ven
 let busca = null, R = []; // búsqueda abierta y lo encontrado en las cuentas
 let cat = 'pri', abierto = {}, acc = '', T = [], ids = {}, undoFn, tm;
 const st = t => $('st').textContent = t;
@@ -173,7 +174,7 @@ const punto = c => { const x = el('i', 'punto'); x.style.background = PUNTOS[Mat
 const conectar = c => esMs(c) ? conectaMs(correo(c)) : conecta(c);
 function drawCuentas() {
   const listo = cid || mid;
-  $('setup').hidden = !!listo && !ajustes; $('reload').hidden = busca != null || !cuentas.some(viva); $('perfil').hidden = busca != null || !listo; $('lupa').hidden = !cuentas.length;
+  $('setup').hidden = !!listo && !ajustes; cabecera();
   const boton = (texto, clase, f) => { const x = el('button', clase, texto); x.onclick = f; return x };
   const mas = () => [boton('Añadir Gmail', 'suave', () => { $('hoja').close(); cid ? conecta() : abreAjustes() }), boton('Añadir Outlook', 'suave', () => { $('hoja').close(); mid ? conectaMs() : abreAjustes() })];
   // En la pantalla principal solo sale lo que hace falta hacer ahora
@@ -195,7 +196,7 @@ function quita(b, c) {
   delete llaves[c]; guardaLlaves(); cuentas = cuentas.filter(x => x !== c); pon('cuentas', cuentas); if (acc === c) acc = ''; T = T.filter(t => t.cuenta !== c); guardaUltimo(); load();
 }
 const IC = {
-  pri: 'M4 5h16v14H4zM4 14h5l1 2h4l1-2h5', cur: 'M2.5 9L12 5l9.5 4L12 13zM6.5 11v5c3 2.3 8 2.3 11 0v-5', tra: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16', pro: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5v.01', bor: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', lupa: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', cierra: 'M6 6l12 12M18 6L6 18', visto: 'M5 12.5l4.5 4.5L19 7.5', vuelve: 'M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-2' };
+  pri: 'M4 5h16v14H4zM4 14h5l1 2h4l1-2h5', cur: 'M2.5 9L12 5l9.5 4L12 13zM6.5 11v5c3 2.3 8 2.3 11 0v-5', tra: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16', pro: 'M4 4h8l8 8-8 8-8-8zM8.5 8.5v.01', bor: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', lupa: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4.5 4.5', cierra: 'M6 6l12 12M18 6L6 18', visto: 'M5 12.5l4.5 4.5L19 7.5', elige: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12.5l2.8 2.8L16 9.5', vuelve: 'M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-2' };
 const icono = k => { const v = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); v.setAttribute('viewBox', '0 0 24 24'); v.setAttribute('aria-hidden', 'true'); p.setAttribute('d', IC[k]); v.append(p); return v };
 const boton = (texto, activo, f) => { const b = el('button', '', texto); b.setAttribute('aria-pressed', activo); b.onclick = f; return b };
 // Grupo plegado: solo se ve el título y cuántos hay
@@ -213,7 +214,9 @@ function agrupa(filas, deslizable) {
     if (!a) return [row(t, deslizable)];
     const li = el('li', 'grupo' + (a.some(x => x.labels.has('UNREAD')) ? ' nuevo' : '')), b = el('button', 'm'), w = el('div', 'w'), p = el('div', 'para'), on = !!abierto[k], v = botonVisto(a);
     w.append(el('span', 'q', t.nombre + ' · ' + a.length + ' correos'), el('span', 'f', when(t.fecha))); p.append(punto(t.cuenta), el('span', '', t.para)); b.append(w, el('div', 's', t.asunto || '(sin asunto)'), p);
-    b.setAttribute('aria-expanded', on); const seMueve = desliza(li, b, null, v.onclick); b.onclick = () => { if (seMueve()) return; abierto[k] = !on; draw() }; li.append(v, b); return [li, ...(on ? a.map(x => { const f = row(x, true); f.classList.add('dentro-grupo'); return f }) : [])];
+    b.setAttribute('aria-expanded', on); enPantalla.push(...a);
+    if (sel) { casilla(li, b, a); b.removeAttribute('aria-expanded') }
+    else { const seMueve = desliza(li, b, null, v.onclick, a); b.onclick = () => { if (seMueve()) return; abierto[k] = !on; draw() }; li.append(v, b) } return [li, ...(on ? a.map(x => { const f = row(x, true); f.classList.add('dentro-grupo'); return f }) : [])];
   });
 }
 // Código de inicio de sesión de la última hora, bien grande
@@ -223,8 +226,8 @@ function tarjeta(t) {
   if (n) { const b = el('button', 'lleno', 'Copiar'); b.onclick = () => navigator.clipboard.writeText(n).then(() => toast('Código copiado'), () => toast('No se ha podido copiar.')); li.append(b) }
   return li;
 }
-function draw() {
-  if (busca != null) return drawBusca();
+function draw() { enPantalla = []; busca != null ? drawBusca() : drawTab(); drawSel() }
+function drawTab() {
   $('nav').hidden = false;
   const V = vis(), promos = PROMOS.some(c => c.k === cat), e = $('empty');
   $('titulo').textContent = promos ? 'Promos' : TABS.find(x => x.k === cat).t; $('cual').hidden = !acc; $('cual').textContent = correo(acc) + '  ×';
@@ -242,15 +245,17 @@ function draw() {
     $('desc').textContent = c.d; e.hidden = cat !== 'bor' || !rows.length; e.textContent = rows.length === 1 ? 'Borrar 1 correo' : 'Borrar los ' + rows.length;
     if (cat === 'sub') drawSubs(); else $('list').replaceChildren(...(rows.length ? rows.map(row) : [el('li', 'nada', 'Nada por aquí')]));
   } else if (cat === 'pri') {
-    $('list').replaceChildren(...V.filter(t => fresco(t) && !visto(t)).map(tarjeta), ...(nuevos.length ? agrupa(nuevos, true) : [el('li', 'nada', 'Todo al día')]), ...pliegue('Avisos y recibos', P.filter(t => esAviso(t) || (esCodigo(t) && !fresco(t)))), ...pliegue('Apartados hoy', V.filter(t => has(t, BASURA) && t.fecha >= hoy)), ...pliegue('Más de una semana', importa.filter(t => !actuales(t))), ...pliegue('Vistos', V.filter(t => enTab(t, 'pri') && visto(t))));
+    $('list').replaceChildren(...V.filter(t => fresco(t) && !visto(t)).map(t => sel ? row(t) : tarjeta(t)), ...(nuevos.length ? agrupa(nuevos, true) : [el('li', 'nada', 'Todo al día')]), ...pliegue('Avisos y recibos', P.filter(t => esAviso(t) || (esCodigo(t) && !fresco(t)))), ...pliegue('Apartados hoy', V.filter(t => has(t, BASURA) && t.fecha >= hoy)), ...pliegue('Más de una semana', importa.filter(t => !actuales(t))), ...pliegue('Vistos', V.filter(t => enTab(t, 'pri') && visto(t))));
   } else { const rows = V.filter(t => enTab(t, cat)); $('list').replaceChildren(...(rows.length ? rows.map(row) : [el('li', 'nada', 'Nada por aquí')])) }
 }
 // Deslizar: a la izquierda borra, a la derecha marca como visto. Devuelve si el último toque fue un deslizamiento.
-function desliza(li, a, izq, der) {
-  let x0 = null, dx = 0, y0 = 0, movido = false;
-  a.onpointerdown = e => { if (e.pointerType !== 'mouse') { x0 = e.clientX; y0 = e.clientY; dx = 0 } movido = false };
-  a.onpointermove = e => { if (x0 == null) return; dx = Math.max(izq ? -innerWidth : 0, Math.min(der ? innerWidth : 0, e.clientX - x0)); if (movido || (Math.abs(dx) > 10 && Math.abs(e.clientY - y0) < 40)) { movido = true; a.style.transform = 'translateX(' + dx + 'px)'; li.classList.toggle('fuera', dx < -110); li.classList.toggle('hecho', dx > 110) } };
-  const fin = vale => () => { if (x0 == null) return; x0 = null; a.style.transform = ''; li.classList.remove('fuera', 'hecho'); if (vale && movido) { if (dx < -110) izq(); else if (dx > 110) der() } };
+function desliza(li, a, izq, der, correos) {
+  let x0 = null, dx = 0, y0 = 0, movido = false, largo, dedo = false;
+  // Mantener pulsado empieza la selección
+  a.oncontextmenu = e => { if (dedo) e.preventDefault() };
+  a.onpointerdown = e => { clearTimeout(largo); dedo = e.pointerType !== 'mouse'; if (dedo) { largo = setTimeout(() => { if (x0 == null || movido) return; x0 = null; movido = true; recien = true; sel = new Map(correos.map(t => [claveDe(t), t])); draw() }, 450); x0 = e.clientX; y0 = e.clientY; dx = 0 } movido = false };
+  a.onpointermove = e => { if (x0 == null) return; if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) clearTimeout(largo); dx = Math.max(izq ? -innerWidth : 0, Math.min(der ? innerWidth : 0, e.clientX - x0)); if (movido || (Math.abs(dx) > 10 && Math.abs(e.clientY - y0) < 40)) { movido = true; a.style.transform = 'translateX(' + dx + 'px)'; li.classList.toggle('fuera', dx < -110); li.classList.toggle('hecho', dx > 110) } };
+  const fin = vale => () => { clearTimeout(largo); if (x0 == null) return; x0 = null; a.style.transform = ''; li.classList.remove('fuera', 'hecho'); if (vale && movido) { if (dx < -110) izq(); else if (dx > 110) der() } };
   a.onpointerup = fin(true); a.onpointercancel = fin(false); return () => movido;
 }
 function botonVisto(a) {
@@ -273,8 +278,10 @@ function row(t, deslizable) {
   a.href = enGmail(t); a.draggable = false;
   w.append(el('span', 'q', t.nombre), el('span', 'f', when(t.fecha))); p.append(punto(t.cuenta), el('span', '', t.para));
   a.append(w, el('div', 's', t.asunto || '(sin asunto)'), p);
+  if (!enPantalla.includes(t)) enPantalla.push(t);
+  if (sel) { casilla(li, a, [t]); return li }
   x.setAttribute('aria-label', 'Borrar'); x.append(icono('bor')); x.onclick = () => trash([t], 'Correo en la papelera');
-  const v = deslizable && botonVisto([t]), seMueve = desliza(li, a, x.onclick, v && v.onclick);
+  const v = deslizable && botonVisto([t]), seMueve = desliza(li, a, x.onclick, v && v.onclick, [t]);
   a.onclick = e => { if (seMueve()) { e.preventDefault(); return } if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); abre(t) };
   li.append(x, ...(v ? [v] : []), a); return li;
 }
@@ -385,12 +392,43 @@ async function reject(a) {
   toast(t.nombre + ': ' + (pedidas ? 'baja solicitada. ' : visitadas ? 'página de baja visitada; puede pedir confirmación. ' : 'no tiene baja automática. ') + 'Sus próximos boletines irán a la papelera.', async () => { readmite(t.de); await undo() });
 }
 
+// ---------- Seleccionar varios ----------
+const claveDe = t => t.cuenta + ' ' + t.id;
+function cabecera() {
+  const s = !!sel, b = busca != null; document.body.classList.toggle('eligiendo', s);
+  $('reload').hidden = s || b || !cuentas.some(viva); $('perfil').hidden = s || b || !(cid || mid); $('lupa').hidden = s || !cuentas.length;
+  $('elige').hidden = !s && (!enPantalla.length || (!b && cat === 'sub')); $('todo').hidden = !s; $('q').hidden = s || !b; $('titulo').hidden = b && !s;
+  $('elige').replaceChildren(icono(s ? 'cierra' : 'elige')); $('elige').setAttribute('aria-label', s ? 'Cancelar selección' : 'Seleccionar');
+}
+function casilla(li, a, correos) {
+  const on = correos.every(t => sel.has(claveDe(t))), m = el('span', 'marca'); m.append(icono('visto')); li.classList.toggle('elegido', on);
+  a.setAttribute('role', 'checkbox'); a.setAttribute('aria-checked', on); li.append(m, a);
+  a.onclick = e => { e.preventDefault(); if (recien) { recien = false; return } correos.forEach(t => on ? sel.delete(claveDe(t)) : sel.set(claveDe(t), t)); draw() };
+}
+const todos = () => enPantalla.length > 0 && enPantalla.every(t => sel.has(claveDe(t)));
+function drawSel() {
+  cabecera(); $('borrasel').hidden = !sel; if (!sel) return;
+  const hay = new Set([...T, ...R].map(claveDe)); [...sel.keys()].forEach(k => hay.has(k) || sel.delete(k));
+  const n = sel.size; $('nav').hidden = $('seg').hidden = $('head').hidden = $('rej').hidden = $('cual').hidden = true;
+  $('titulo').textContent = n ? n + (n === 1 ? ' seleccionado' : ' seleccionados') : 'Selecciona'; $('todo').textContent = todos() ? 'Ninguno' : 'Todos';
+  $('bsel').disabled = !n; $('bsel').textContent = n ? 'Borrar ' + n : 'Borrar';
+}
+addEventListener('pointerdown', () => { recien = false }, true);
+$('elige').onclick = () => { sel = sel ? null : new Map(); draw() };
+$('todo').onclick = () => { const quitar = todos(); enPantalla.forEach(t => quitar ? sel.delete(claveDe(t)) : sel.set(claveDe(t), t)); draw() };
+$('bsel').onclick = () => {
+  const a = [...new Map([...R, ...T].filter(t => sel.has(claveDe(t))).map(t => [claveDe(t), t])).values()], sin = [...new Set(a.filter(t => !viva(t.cuenta)).map(t => correo(t.cuenta)))];
+  if (sin.length) { toast('Conecta antes ' + sin.join(', ') + ' para borrar sus correos.'); return }
+  sel = null; trash(a, a.length === 1 ? '1 correo en la papelera' : a.length + ' correos en la papelera');
+};
+addEventListener('keydown', e => { if (e.key === 'Escape' && sel && !$('lector').open && !$('hoja').open) { sel = null; draw() } });
+
 // ---------- Buscador ----------
 // Primero enseña lo que ya está cargado y luego pregunta a cada cuenta por todo su correo. No guarda nada.
 let espera, turno = 0;
 const llano = x => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 function abreBusca(si) {
-  busca = si ? '' : null; R = []; turno++; clearTimeout(espera); $('q').value = ''; $('q').hidden = !si; $('titulo').hidden = si;
+  busca = si ? '' : null; R = []; turno++; clearTimeout(espera); $('q').value = ''; $('q').hidden = !si;
   $('lupa').replaceChildren(icono(si ? 'cierra' : 'lupa')); $('lupa').setAttribute('aria-label', si ? 'Cerrar búsqueda' : 'Buscar'); st('');
   drawCuentas(); if (si) $('q').focus(); if (si || cuentas.some(viva)) draw(); else load(); if (!si) scrollTo(0, 0);
 }

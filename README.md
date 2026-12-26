@@ -5,6 +5,7 @@ App web instalable que junta todas tus cuentas de Gmail, Outlook y Hotmail y te 
 - **Principal** junta lo importante de todas las cuentas de la última semana. Los recibos y avisos, y lo más antiguo, quedan plegados debajo.
 - Debajo de cada asunto está la dirección a la que se envió, con un color por cuenta. Toca el icono de persona para ver una sola cuenta.
 - En el móvil, desliza un correo a la izquierda para borrarlo. A la derecha lo marcas como **visto**: sale de Principal sin borrarse y queda en **Vistos**; si llega algo nuevo a esa conversación, vuelve. En el PC, los dos botones salen al pasar el ratón.
+- Para borrar varios, mantén pulsado un correo o toca el círculo de arriba, marca los que quieras y pulsa **Borrar**. **Todos** marca lo que se ve en pantalla.
 - La **lupa** busca a la vez en todo el correo de todas las cuentas conectadas.
 - **Promos** reúne la basura, las ofertas y las suscripciones. En Gmail, la basura se saca de la bandeja de entrada, pero no se borra hasta que tú lo digas; si mueves un correo a otro grupo, vuelve a la bandeja.
 - **Borrar los…** y **Rechazar** funcionan con un toque, y tienes 10 segundos para deshacerlo.
